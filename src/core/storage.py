@@ -4,7 +4,9 @@ All SQLite operations for Rumbo.
 Single module for every DB read/write. No other module touches the database directly.
 Schema: docs/guides/architecture.md — Database Schema section.
 
-Tables: api_usage, seen_posts, drafts, voice_profiles, llm_usage, response_cache
+Tables: api_usage, seen_posts, drafts, voice_profiles, llm_usage, response_cache,
+        users, watchlists, watchlist_entries, keyword_lists, keyword_entries,
+        discovered_posts, discovered_notes, seen_notes
 """
 
 from __future__ import annotations
@@ -20,9 +22,16 @@ def _db_path() -> str:
     return os.environ.get("RUMBO_DB_PATH", "rumbo.db")
 
 
+def _get_conn() -> sqlite3.Connection:
+    """Open a connection with FK enforcement enabled."""
+    conn = sqlite3.connect(_db_path())
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
 def init_db() -> None:
     """Create all tables if they don't exist. Call once at startup."""
-    with sqlite3.connect(_db_path()) as conn:
+    with _get_conn() as conn:
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS api_usage (
                 endpoint  TEXT NOT NULL,
@@ -36,7 +45,110 @@ def init_db() -> None:
                 response_json TEXT NOT NULL,
                 fetched_at    TEXT NOT NULL
             );
-            -- future tables: seen_posts, drafts, voice_profiles, llm_usage
+            CREATE TABLE IF NOT EXISTS seen_posts (
+                post_id  TEXT PRIMARY KEY,
+                platform TEXT NOT NULL DEFAULT 'substack',
+                seen_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+            );
+        """)
+    setup_discovery_db()
+
+
+def setup_discovery_db() -> None:
+    """Create discovery-related tables. Called from init_db()."""
+    with _get_conn() as conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS users (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                email      TEXT    UNIQUE NOT NULL,
+                first_name TEXT    NOT NULL,
+                last_name  TEXT    NOT NULL,
+                created_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS watchlists (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id    INTEGER NOT NULL REFERENCES users(id),
+                name       TEXT    NOT NULL,
+                active     INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS watchlist_entries (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                watchlist_id INTEGER NOT NULL REFERENCES watchlists(id),
+                type         TEXT    NOT NULL CHECK(type IN ('user', 'publication')),
+                identifier   TEXT    NOT NULL,
+                display_name TEXT    NOT NULL,
+                active       INTEGER NOT NULL DEFAULT 1,
+                added_at     TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS keyword_lists (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id    INTEGER NOT NULL REFERENCES users(id),
+                name       TEXT    NOT NULL,
+                active     INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS keyword_entries (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                keyword_list_id INTEGER NOT NULL REFERENCES keyword_lists(id),
+                keyword         TEXT    NOT NULL,
+                active          INTEGER NOT NULL DEFAULT 1,
+                added_at        TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS discovered_posts (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                post_id         TEXT    UNIQUE NOT NULL,
+                title           TEXT,
+                subtitle        TEXT,
+                snippet         TEXT,
+                url             TEXT,
+                author          TEXT,
+                author_name     TEXT,
+                author_id       TEXT,
+                publication_id  TEXT,
+                publication_url TEXT,
+                likes           INTEGER,
+                comments        INTEGER,
+                restacks        INTEGER,
+                is_paid         INTEGER,
+                wordcount       INTEGER,
+                lang            TEXT,
+                date            TEXT,
+                source          TEXT    NOT NULL,
+                discovered_at   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+                processed       INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS discovered_notes (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                note_id       TEXT    UNIQUE NOT NULL,
+                body          TEXT,
+                url           TEXT,
+                author        TEXT,
+                author_name   TEXT,
+                author_id     TEXT,
+                publication   TEXT,
+                likes         INTEGER,
+                replies       INTEGER,
+                restacks      INTEGER,
+                reactions     TEXT,
+                lang          TEXT,
+                date          TEXT,
+                source        TEXT    NOT NULL,
+                discovered_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+                processed     INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS seen_notes (
+                note_id  TEXT PRIMARY KEY,
+                platform TEXT NOT NULL DEFAULT 'substack',
+                seen_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+            );
         """)
 
 
@@ -45,7 +157,7 @@ def init_db() -> None:
 def check_quota(endpoint: str) -> int:
     """Return the current month's call count for this endpoint."""
     month = datetime.now(UTC).strftime("%Y-%m")
-    with sqlite3.connect(_db_path()) as conn:
+    with _get_conn() as conn:
         row = conn.execute(
             "SELECT count FROM api_usage WHERE endpoint = ? AND month = ?",
             (endpoint, month),
@@ -56,7 +168,7 @@ def check_quota(endpoint: str) -> int:
 def track_usage(endpoint: str, cost_usd: float) -> None:
     """Increment call count and accumulate cost for the current month."""
     month = datetime.now(UTC).strftime("%Y-%m")
-    with sqlite3.connect(_db_path()) as conn:
+    with _get_conn() as conn:
         conn.execute(
             """
             INSERT INTO api_usage (endpoint, month, count, cost_usd)
@@ -75,7 +187,7 @@ def get_cached_response(cache_key: str) -> dict[str, Any] | None:
     """Return cached response if it exists and is within TTL, else None."""
     ttl_hours = int(os.environ.get("RUMBO_CACHE_TTL_HOURS", "6"))
     cutoff = (datetime.now(UTC) - timedelta(hours=ttl_hours)).isoformat()
-    with sqlite3.connect(_db_path()) as conn:
+    with _get_conn() as conn:
         row = conn.execute(
             "SELECT response_json FROM response_cache WHERE cache_key = ? AND fetched_at > ?",
             (cache_key, cutoff),
@@ -89,11 +201,134 @@ def get_cached_response(cache_key: str) -> dict[str, Any] | None:
 def cache_response(cache_key: str, data: dict[str, Any]) -> None:
     """Store or replace a cached response with the current timestamp."""
     now = datetime.now(UTC).isoformat()
-    with sqlite3.connect(_db_path()) as conn:
+    with _get_conn() as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO response_cache (cache_key, response_json, fetched_at)
             VALUES (?, ?, ?)
             """,
             (cache_key, json.dumps(data), now),
+        )
+
+
+# ── Discovery reads ────────────────────────────────────────────────────────────
+
+def get_active_watchlist_entries() -> list[dict[str, Any]]:
+    """Return watchlist entries where the parent watchlist and the entry are both active."""
+    with _get_conn() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT we.id, we.watchlist_id, we.type, we.identifier, we.display_name, we.active
+            FROM watchlist_entries we
+            JOIN watchlists w ON w.id = we.watchlist_id
+            WHERE w.active = 1 AND we.active = 1
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_active_keywords() -> list[str]:
+    """Return keyword strings from active keyword lists where the entry is also active."""
+    with _get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT ke.keyword
+            FROM keyword_entries ke
+            JOIN keyword_lists kl ON kl.id = ke.keyword_list_id
+            WHERE kl.active = 1 AND ke.active = 1
+            """
+        ).fetchall()
+        return [r[0] for r in rows]
+
+
+def get_seen_post_ids(post_ids: list[str]) -> set[str]:
+    """Return the subset of post_ids that already exist in seen_posts."""
+    if not post_ids:
+        return set()
+    placeholders = ",".join("?" * len(post_ids))
+    with _get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT post_id FROM seen_posts WHERE post_id IN ({placeholders})",
+            post_ids,
+        ).fetchall()
+        return {r[0] for r in rows}
+
+
+def get_seen_note_ids(note_ids: list[str]) -> set[str]:
+    """Return the subset of note_ids that already exist in seen_notes."""
+    if not note_ids:
+        return set()
+    placeholders = ",".join("?" * len(note_ids))
+    with _get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT note_id FROM seen_notes WHERE note_id IN ({placeholders})",
+            note_ids,
+        ).fetchall()
+        return {r[0] for r in rows}
+
+
+# ── Discovery writes ───────────────────────────────────────────────────────────
+
+def save_discovered_posts(posts: list[dict[str, Any]]) -> int:
+    """INSERT OR IGNORE each post dict into discovered_posts. Returns count actually inserted."""
+    if not posts:
+        return 0
+    with _get_conn() as conn:
+        before = conn.total_changes
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO discovered_posts
+                (post_id, title, subtitle, snippet, url, author, author_name, author_id,
+                 publication_id, publication_url, likes, comments, restacks, is_paid,
+                 wordcount, lang, date, source)
+            VALUES
+                (:post_id, :title, :subtitle, :snippet, :url, :author, :author_name,
+                 :author_id, :publication_id, :publication_url, :likes, :comments,
+                 :restacks, :is_paid, :wordcount, :lang, :date, :source)
+            """,
+            posts,
+        )
+        return conn.total_changes - before
+
+
+def save_discovered_notes(notes: list[dict[str, Any]]) -> int:
+    """INSERT OR IGNORE each note dict into discovered_notes. Returns count actually inserted."""
+    if not notes:
+        return 0
+    with _get_conn() as conn:
+        before = conn.total_changes
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO discovered_notes
+                (note_id, body, url, author, author_name, author_id, publication,
+                 likes, replies, restacks, reactions, lang, date, source)
+            VALUES
+                (:note_id, :body, :url, :author, :author_name, :author_id, :publication,
+                 :likes, :replies, :restacks, :reactions, :lang, :date, :source)
+            """,
+            notes,
+        )
+        return conn.total_changes - before
+
+
+def mark_seen_posts(post_ids: list[str], platform: str = "substack") -> None:
+    """Record post_ids as seen. Duplicate ids are silently ignored."""
+    if not post_ids:
+        return
+    with _get_conn() as conn:
+        conn.executemany(
+            "INSERT OR IGNORE INTO seen_posts (post_id, platform) VALUES (?, ?)",
+            [(pid, platform) for pid in post_ids],
+        )
+
+
+def mark_seen_notes(note_ids: list[str], platform: str = "substack") -> None:
+    """Record note_ids as seen. Duplicate ids are silently ignored."""
+    if not note_ids:
+        return
+    with _get_conn() as conn:
+        conn.executemany(
+            "INSERT OR IGNORE INTO seen_notes (note_id, platform) VALUES (?, ?)",
+            [(nid, platform) for nid in note_ids],
         )

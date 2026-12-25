@@ -76,6 +76,27 @@ For every new package added to `pyproject.toml`:
 - State why an existing package or the standard library is insufficient.
 - Note the licence if it is not MIT, Apache-2.0, or BSD.
 
+### 8. Deserialization safety (OWASP A08)
+- `yaml.safe_load()` must be used for all YAML parsing — never `yaml.load()`.
+  Flag any `yaml.load(` call without an explicit `Loader=yaml.SafeLoader` argument.
+- No `pickle.loads()`, `marshal.loads()`, or `eval()` / `exec()` called on data
+  that originates from an external API response, a config file, or any user input.
+- `json.loads()` on API responses is safe — flag only if the parsed result is then
+  passed to `eval()` or used to construct a shell command.
+
+### 9. Path traversal (OWASP A03 extension)
+- No value from an external API response (post IDs, usernames, slugs, URLs) is
+  concatenated into a filesystem path using `os.path.join`, `Path(...)`, or f-strings.
+- Config file paths passed into functions (e.g. `load_categories(path=...)`) must
+  only accept `Path` objects from internal callers — never constructed from API data.
+
+### 10. SSRF (OWASP A10)
+- If a watchlist entry, keyword, or config value drives the hostname or path of an
+  `httpx` request, verify it is validated against a known-good allowlist (e.g. only
+  `*.substack.com` / `api.apidirect.com`) before the call is made.
+- Flag any `httpx.get(url)` or `client.get(url)` where `url` is not a fully-qualified
+  literal string or a URL assembled exclusively from internal constants.
+
 ---
 
 ## Output format

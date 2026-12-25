@@ -13,6 +13,8 @@ Endpoint details: docs/features/01-api-client/DESIGN.md
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -67,6 +69,15 @@ class SubstackPost(_Base):
     cover_image_url: str | None = None
     publication_id: str | None = None
     publication_url: str | None = None
+    publication: str | None = None
+    tags: list[Any] | None = None
+    authors: list[Any] | None = None
+    reactions: dict[str, Any] | None = None
+    audio_url: str | None = None
+    podcast_url: str | None = None
+    podcast_duration: str | None = None
+    podcast_image_url: str | None = None
+    video_duration: str | None = None
     sentiment: Sentiment | None = None
 
 
@@ -99,6 +110,7 @@ class SubstackUser(_Base):
     bestseller_tier: int | None = None
     is_bestseller: bool | None = None
     twitter_handle: str | None = None
+    leaderboard: dict[str, Any] | None = None
 
 
 class UserProfileResult(_Base):
@@ -118,13 +130,19 @@ class ActivityItem(_Base):
     type: str | None = None
     body: str | None = None
     date: str | None = None
+    author: str | None = None
     author_name: str | None = None
     author_id: str | None = None
     author_url: str | None = None
+    source: str | None = None
+    domain: str | None = None
     likes: int | None = None
     replies: int | None = None
     restacks: int | None = None
+    reactions: dict[str, Any] | None = None
     lang: str | None = None
+    attachments: list[Any] | None = None
+    publication: str | None = None
     url: str | None = None
     post_type: str | None = None
 
@@ -155,6 +173,7 @@ class PostComment(_Base):
     comment_id: str | None = None
     body: str | None = None
     date: str | None = None
+    author: str | None = None
     author_name: str | None = None
     author_id: str | None = None
     author_url: str | None = None
@@ -164,6 +183,9 @@ class PostComment(_Base):
     restacks: int | None = None
     is_author: bool | None = None
     is_pinned: bool | None = None
+    reactions: dict[str, Any] | None = None
+    liked_by: list[Any] | None = None
+    status: str | None = None
     url: str | None = None
     children: list[PostComment] = Field(default_factory=list)
     sentiment: Sentiment | None = None
@@ -206,6 +228,12 @@ class SearchUsersResult(_Base):
     count: int | None = None
 
 
+class PublicationPlan(_Base):
+    interval: str | None = None
+    amount: float | None = None
+    currency: str | None = None
+
+
 class SearchPublication(_Base):
     publication_id: str | None = None
     name: str | None = None
@@ -218,17 +246,31 @@ class SearchPublication(_Base):
     logo_url: str | None = None
     logo_url_wide: str | None = None
     cover_image_url: str | None = None
+    author: str | None = None
     author_name: str | None = None
     author_id: str | None = None
     author_url: str | None = None
     author_pic_url: str | None = None
     subscriber_count: int | None = None
     subscriber_count_label: str | None = None
+    ranking_detail: dict[str, Any] | None = None
+    paid_enabled: bool | None = None
+    paid_subscriber_band: str | None = None
+    paid_subscriber_floor: int | None = None
     bestseller_tier: int | None = None
     is_bestseller: bool | None = None
+    plans: list[PublicationPlan] = Field(default_factory=list)
+    founding_plan_name: str | None = None
     twitter_handle: str | None = None
     has_podcast: bool | None = None
+    podcast: dict[str, Any] | None = None
+    sections: list[Any] | None = None
+    has_recommendations: bool | None = None
+    has_chat: bool | None = None
     created_at: str | None = None
+    first_post_date: str | None = None
+    source: str | None = None
+    domain: str | None = None
 
 
 class SearchPublicationsResult(_Base):
@@ -254,7 +296,10 @@ class SubstackNote(_Base):
     likes: int | None = None
     replies: int | None = None
     restacks: int | None = None
+    reactions: dict[str, Any] | None = None
     lang: str | None = None
+    attachments: list[Any] | None = None
+    publication: str | None = None
     url: str | None = None
     sentiment: Sentiment | None = None
 
@@ -397,7 +442,10 @@ class CategoryFeedItem(_Base):
     likes: int | None = None
     replies: int | None = None
     restacks: int | None = None
+    reactions: dict[str, Any] | None = None
     lang: str | None = None
+    attachments: list[Any] | None = None
+    publication: str | None = None
     url: str | None = None
     post_type: str | None = None
 
