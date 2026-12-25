@@ -1,0 +1,65 @@
+[project]
+name = "rumbo"
+version = "0.1.0"
+description = "Personal brand growth pipeline — crawl, analyse, generate drafts"
+requires-python = ">=3.11"
+
+dependencies = [
+    # HTTP
+    "httpx>=0.28",
+    "tenacity>=9.0",
+
+    # AI / LLM
+    "openai>=1.60",
+
+    # Data validation
+    "pydantic>=2.10",
+    "pydantic-settings>=2.7",
+
+    # Dashboard
+    "fastapi>=0.115",
+    "jinja2>=3.1",
+    "uvicorn[standard]>=0.34",
+
+    # Scheduler
+    "apscheduler>=3.11",
+]
+
+[dependency-groups]
+dev = [
+    # Testing
+    "pytest>=8.3",
+    "anyio[trio]>=4.7",
+    "pytest-anyio>=0.0.0",
+    "respx>=0.21",
+
+    # Lint + type check
+    "ruff>=0.9",
+    "mypy>=1.14",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "F",    # pyflakes
+    "I",    # isort
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear
+    "SIM",  # flake8-simplify
+    "TCH",  # flake8-type-checking
+]
+ignore = [
+    "E501",  # line too long — handled by formatter
+]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
