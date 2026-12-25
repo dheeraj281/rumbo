@@ -4,7 +4,7 @@ A personal brand growth pipeline that crawls trending Substack content in Tech/A
 analyzes your writing voice, and generates comment and note drafts for manual review
 and posting. Designed to extend to Twitter and Reddit in later phases.
 
-**Stack:** Python 3.11+ · OpenAI GPT-4o · FastAPI · postgres · APScheduler · httpx . docker
+**Stack:** Python 3.11+ · OpenAI GPT-4o · FastAPI · SQLite · APScheduler · httpx · docker
 **Run all checks:** `bash scripts/check.sh`
 
 ---

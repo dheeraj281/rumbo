@@ -3,7 +3,7 @@
 | # | Feature | Module | Status |
 |---|---|---|---|
 | 01 | API Client | `src/substack/api.py` + shared httpx client | ✅ done |
-| 02 | Discovery | `src/substack/discovery.py` — trending + category feed | ⚪ todo |
+| 02 | Discovery | `src/substack/discovery.py` — trending + category feed | 🔵 in progress |
 | 03 | Voice Profile | `src/core/voice_profile.py` — extract + cache | ⚪ todo |
 | 04 | Analyzer | `src/substack/analyzer.py` — gap detection | ⚪ todo |
 | 05 | Generator | `src/substack/generator.py` + `src/core/generator.py` | ⚪ todo |
