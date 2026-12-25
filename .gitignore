@@ -28,6 +28,12 @@ build/
 # Logs
 *.log
 
+# Graphify — skip large generated viz, local extraction cache, and machine-specific state
+graphify-out/graph.html
+graphify-out/cache/
+graphify-out/.graphify_python
+graphify-out/.graphify_root
+
 # Scratch / planning files not for version control
 api_direct_main_task.md
 vibe-starter.zip
