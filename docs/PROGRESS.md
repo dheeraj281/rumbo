@@ -1,26 +1,24 @@
-# Progress
-<!-- Keep under 30 lines. Rewrite each session, do not append. -->
-
-Active feature: 02-discovery (next)
-Status: 01-api-client complete — all 17 endpoints, 64 tests, ruff+mypy clean
+Active feature: 04-analyzer
+Status: not started — Feature 03 complete, ready to plan Feature 04
 
 Done:
-- src/substack/api.py — all 17 typed async functions implemented and exported
-- src/substack/_models.py — full model set: posts, users, publications, notes, categories
-- src/substack/_http.py — BaseHTTPClient wired with Substack HTTPConfig + 19 error codes
-- tests/substack/test_api.py — 42 tests, inline fixtures, no live API calls
-- tests/core/test_http_client.py — 14 tests covering retry, cache, quota, error mapping
-- tests/core/test_storage.py — 8 tests, all pass
+- src/core/schemas.py — ToneAxes + rich VoiceProfile model (20+ fields, Literal types)
+- src/core/voice_profile.py — load_voice_profile(), build_voice_profile(), DEFAULT_VOICE_PROFILE
+- src/substack/voice_profile.json — Reddit seed profile for u/Strange_Net_273
+- tests/core/test_schemas.py — 8 schema tests
+- tests/core/test_voice_profile.py — 13 voice profile tests
+- All checks pass: 138 passed, ruff clean, mypy clean
 
 Decisions:
-- All test fixtures are inline JSON (no recorded fixture files) — avoids live API calls in CI
-- scripts/capture_fixtures.py exists for optional one-time live capture; delete after use
-- NoteReply and PostComment use model_rebuild() for recursive Pydantic v2 models
+- File-based JSON instead of DB for voice profile — solo-user experimentation; simpler to swap
+- Default path: src/substack/voice_profile.json (overridable via RUMBO_VOICE_PROFILE_PATH)
+- OpenAI client injected as param in build_voice_profile() for testability (no LLMClient stub yet)
+- No TTL / auto-rebuild — user controls when to run --rebuild-voice
 
 Next:
-- Feature 02: Discovery — src/substack/discovery.py, trending + category feed pipeline
-- Run /plan-feature before writing any discovery code
+- Run /plan-feature for Feature 04 (Analyzer) — reads discovered posts against voice profile,
+  detects comment/note opportunities, scores them
+- Before starting: read docs/ROADMAP.md to confirm feature 04 folder name and scope
 
 Blockers:
-- scripts/check.sh does not exist (edit blocked by auto-mode) — create manually:
-  echo 'uv run ruff check src/ && uv run mypy src/ && uv run pytest tests/ -v' > scripts/check.sh && chmod +x scripts/check.sh
+- None

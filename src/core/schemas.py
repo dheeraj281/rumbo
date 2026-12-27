@@ -9,6 +9,7 @@ extend the base classes here.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -23,20 +24,41 @@ class _Base(BaseModel):
 
 # ── Voice Profile ─────────────────────────────────────────────────────────────
 
+class ToneAxes(_Base):
+    formality:            Literal["low", "medium", "high"]
+    humor:                Literal["low", "medium", "high"]
+    sarcasm:              Literal["low", "medium", "high"]
+    confidence:           Literal["low", "medium", "high"]
+    emotional_expression: Literal["low", "medium", "high"]
+
+
 class VoiceProfile(_Base):
     """
-    Extracted writing style artifact. Cached in SQLite; never rebuilt inline.
+    Writing style artifact. Cached in SQLite; never rebuilt inline.
     Loaded once at pipeline start and injected into analyzer and generator.
     """
-    username:           str
-    platform:           str
-    recurring_themes:   list[str]
-    tone:               str
-    sentence_style:     str
-    avoid_phrases:      list[str]   # AI clichés to strip before storing drafts
-    sample_quotes:      list[str]   # 3-5 representative lines from best posts
-    generated_at:       datetime
-    source_post_count:  int
+    username:            str
+    platform:            str
+    personality_summary: str
+    tone_axes:           ToneAxes
+    sentence_style:      Literal["short_punchy", "medium_varied", "long_complex"]
+    uses_lists:          Literal["rarely", "sometimes", "heavily"]
+    hedging_level:       Literal["low", "medium", "high"]
+    self_reference:      Literal["heavy_first_person", "moderate", "impersonal"]
+    opening_pattern:     str
+    closing_pattern:     str
+    humor_style:         list[str]
+    rhetorical_moves:    list[str]
+    disagrees_as:        Literal["direct_and_blunt", "steelmans_first", "diplomatic"]
+    reply_patterns:      list[str]
+    natural_expressions: list[str]
+    signature_phrases:   list[str]
+    avoid_phrases:       list[str]
+    topics_owned:        list[str]
+    sample_quotes:       list[str]
+    final_voice_test:    str
+    extracted_at:        str
+    source:              Literal["default_seed", "llm_extracted"]
 
 
 # ── Analysis ──────────────────────────────────────────────────────────────────
