@@ -5,7 +5,7 @@ Every task includes writing tests. A task is done only when its tests pass and `
 
 ---
 
-- [ ] 1. Model audit: update `src/substack/_models.py` to match every field in `api_direct_main_task.md`
+- [x] 1. Model audit: update `src/substack/_models.py` to match every field in `api_direct_main_task.md`
        Add to `SubstackNote`: `reactions`, `attachments`, `publication`
        Add to `SubstackPost`: `tags`, `authors`, `reactions`, `audio_url`, `podcast_url`,
          `podcast_duration`, `podcast_image_url`, `video_duration`, `publication`
@@ -20,7 +20,7 @@ Every task includes writing tests. A task is done only when its tests pass and `
        | files: `src/substack/_models.py`, `tests/substack/test_models.py`
        | proof: `bash scripts/check.sh`
 
-- [ ] 2. DB schema: add 8 new tables to `src/core/storage.py`
+- [x] 2. DB schema: add 8 new tables to `src/core/storage.py`
        Add `setup_discovery_db()` (called from existing `setup_db()`) that runs
        `CREATE TABLE IF NOT EXISTS` for: `users`, `watchlists`, `watchlist_entries`,
        `keyword_lists`, `keyword_entries`, `discovered_posts`, `discovered_notes`, `seen_notes`.
@@ -32,7 +32,7 @@ Every task includes writing tests. A task is done only when its tests pass and `
        | files: `src/core/storage.py`, `tests/core/test_storage.py`
        | proof: `bash scripts/check.sh`
 
-- [ ] 3. Storage CRUD: add read/write functions to `src/core/storage.py`
+- [x] 3. Storage CRUD: add read/write functions to `src/core/storage.py`
        Functions to add:
          `get_active_watchlist_entries() → list[dict]`
          `get_active_keywords() → list[str]`
@@ -55,7 +55,7 @@ Every task includes writing tests. A task is done only when its tests pass and `
        | files: `src/core/storage.py`, `tests/core/test_storage.py`
        | proof: `bash scripts/check.sh`
 
-- [ ] 4. Category config: create `config/categories.yaml` and loader
+- [x] 4. Category config: create `config/categories.yaml` and loader
        Create `config/categories.yaml` with Technology and Artificial Intelligence entries.
        Add `load_categories() → list[dict]` to `src/substack/discovery.py`.
        Add `pyyaml` dependency if not present (`uv add pyyaml`).
@@ -66,7 +66,7 @@ Every task includes writing tests. A task is done only when its tests pass and `
        | files: `config/categories.yaml`, `src/substack/discovery.py`, `tests/substack/test_discovery.py`
        | proof: `bash scripts/check.sh`
 
-- [ ] 5. Source functions: implement all 6 source functions in `src/substack/discovery.py`
+- [x] 5. Source functions: implement all 6 source functions in `src/substack/discovery.py`
        Each function must:
          - Accept typed inputs; call the relevant `api.*` function(s) with inline fixtures in tests
          - Filter to last 24h in Python for endpoints without `posted_ago`
@@ -92,7 +92,7 @@ Every task includes writing tests. A task is done only when its tests pass and `
        | files: `src/substack/discovery.py`, `tests/substack/test_discovery.py`
        | proof: `bash scripts/check.sh`
 
-- [ ] 6. Dedup + orchestrator: `DiscoveryResult` and `run_discovery()`
+- [x] 6. Dedup + orchestrator: `DiscoveryResult` and `run_discovery()`
        Add `DiscoveryResult` dataclass: `posts_saved: int`, `notes_saved: int`,
          `sources_failed: list[str]`, `run_at: str`.
        Implement:
@@ -114,7 +114,7 @@ Every task includes writing tests. A task is done only when its tests pass and `
        | files: `src/substack/discovery.py`, `tests/substack/test_discovery.py`
        | proof: `bash scripts/check.sh`
 
-- [ ] 7. Full acceptance check: verify every SPEC criterion has a test
+- [x] 7. Full acceptance check: verify every SPEC criterion has a test
        Map each acceptance criterion in `docs/features/02-discovery/SPEC.md` to a specific
        test function. If any criterion lacks a test, write it now.
        Run the full suite and confirm zero failures, zero mypy errors, zero ruff warnings.
