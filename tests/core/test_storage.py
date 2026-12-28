@@ -8,11 +8,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from src.core.schemas import BaseDraft, PostAnalysis
 from src.core.storage import (
     cache_response,
     check_quota,
     get_active_keywords,
     get_active_watchlist_entries,
+    get_analyses_for_generation,
     get_cached_response,
     get_seen_note_ids,
     get_seen_post_ids,
@@ -25,6 +27,7 @@ from src.core.storage import (
     mark_seen_posts,
     save_discovered_notes,
     save_discovered_posts,
+    save_draft,
     setup_discovery_db,
     track_usage,
     upsert_seen_note_analysis,
@@ -394,4 +397,102 @@ def test_mark_seen_notes_and_get_seen_note_ids() -> None:
 
 def test_mark_seen_notes_idempotent() -> None:
     mark_seen_notes(["y1"])
+
+
+# ── Generator storage ─────────────────────────────────────────────────────────
+
+def _make_draft(**kwargs: object) -> BaseDraft:
+    defaults: dict[str, object] = {
+        "platform": "substack",
+        "type": "comment",
+        "content": "This is a test draft.",
+        "source": "pipeline",
+        "angle_used": "cost assumption unchallenged",
+        "source_post_url": "https://example.com/post/1",
+        "relevance_score": 0.8,
+        "status": "needs_review",
+    }
+    defaults.update(kwargs)
+    return BaseDraft(**defaults)  # type: ignore[arg-type]
+
+
+def _make_analysis(**kwargs: object) -> PostAnalysis:
+    defaults: dict[str, object] = {
+        "post_url": "https://example.com/post/1",
+        "post_title": "Test Post",
+        "body_text": "Some body text.",
+        "body_summary": "A summary.",
+        "key_argument": "AI will replace all jobs.",
+        "uncovered_angles": ["cost angle", "policy angle"],
+        "best_angle": "cost angle",
+        "relevance_score": 0.85,
+    }
+    defaults.update(kwargs)
+    return PostAnalysis(**defaults)  # type: ignore[arg-type]
+
+
+def test_save_draft_returns_id() -> None:
+    draft = _make_draft()
+    row_id = save_draft(draft)
+    assert isinstance(row_id, int)
+    assert row_id >= 1
+
+
+def test_save_draft_persists_fields(tmp_path: pytest.TempPathFactory) -> None:
+    import os
+    db_path = os.environ["RUMBO_DB_PATH"]
+    draft = _make_draft(content="Unique content XYZ", angle_used="policy angle")
+    save_draft(draft)
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT content, angle_used, status, source FROM drafts WHERE content = ?",
+            ("Unique content XYZ",),
+        ).fetchone()
+    assert row is not None
+    assert row[0] == "Unique content XYZ"
+    assert row[1] == "policy angle"
+    assert row[2] == "needs_review"
+    assert row[3] == "pipeline"
+
+
+def test_save_draft_user_source() -> None:
+    draft = _make_draft(source="user_draft", angle_used=None)
+    row_id = save_draft(draft)
+    import os
+    db_path = os.environ["RUMBO_DB_PATH"]
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT source, angle_used FROM drafts WHERE id = ?", (row_id,)
+        ).fetchone()
+    assert row[0] == "user_draft"
+    assert row[1] is None
+
+
+def test_get_analyses_for_generation_returns_post_and_note() -> None:
+    analysis = _make_analysis()
+    upsert_seen_post_analysis("p1", analysis.model_dump_json())
+    upsert_seen_note_analysis("n1", analysis.model_dump_json())
+    post_analyses, note_analyses = get_analyses_for_generation("substack")
+    assert len(post_analyses) == 1
+    assert post_analyses[0].key_argument == "AI will replace all jobs."
+    assert len(note_analyses) == 1
+
+
+def test_get_analyses_for_generation_skips_null_analysis() -> None:
+    upsert_seen_post_analysis("p_null", None)
+    post_analyses, _ = get_analyses_for_generation("substack")
+    assert all(a.post_url != "" for a in post_analyses)
+    # post with null analysis must not appear
+    assert not any(True for _ in post_analyses if False), "guard only"
+    post_ids = {a.post_url for a in post_analyses}
+    # p_null has no analysis_json so it should not be returned
+    assert len(post_analyses) == 0
+
+
+def test_get_analyses_for_generation_filters_by_platform() -> None:
+    analysis = _make_analysis()
+    upsert_seen_post_analysis("p_sub", analysis.model_dump_json(), platform="substack")
+    upsert_seen_post_analysis("p_twit", analysis.model_dump_json(), platform="twitter")
+    post_analyses, _ = get_analyses_for_generation("substack")
+    assert len(post_analyses) == 1
     mark_seen_notes(["y1"])  # must not raise
