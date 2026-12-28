@@ -1,46 +1,150 @@
 """
 Shared LLM caller for all Rumbo modules.
 
-Single entry point for all OpenAI calls: model selection, structured outputs,
-token usage logging, and cost tracking. Import this in analyzer.py and
-generator.py — never instantiate AsyncOpenAI directly in platform modules.
+Single entry point for all LLM calls. Provider and model tier are controlled
+by environment variables — switching providers requires changing only one value:
+
+    RUMBO_LLM_PROVIDER   openai (default) | anthropic
+    RUMBO_MODEL_GENERATE override the generate-tier model string
+    RUMBO_MODEL_CLASSIFY override the classify-tier model string
 
 Usage:
-    from src.core.llm import LLMClient, Model
+    from src.core.llm import LLMClient, ModelTier, default_llm_client
 
-    result: MySchema = await llm.call(
-        messages=[{"role": "user", "content": "..."}],
-        response_model=MySchema,
-        model=Model.GENERATE,
+    client: LLMClient = default_llm_client()
+    result_json: str = await client.complete_json(
+        system="...",
+        user="...",
+        tier=ModelTier.CLASSIFY,
     )
+
+Import this in analyzer.py and generator.py.
+Never instantiate AsyncOpenAI or AsyncAnthropic directly in platform modules.
 """
 
 from __future__ import annotations
 
-from enum import StrEnum
-from typing import TYPE_CHECKING, TypeVar
-
-if TYPE_CHECKING:
-    from pydantic import BaseModel
-
-T = TypeVar("T", bound="BaseModel")
+import os
+from abc import ABC, abstractmethod
+from enum import Enum
 
 
-class Model(StrEnum):
-    GENERATE  = "gpt-4o"        # comments, notes, post drafts
-    CLASSIFY  = "gpt-4o-mini"   # relevance scoring, theme extraction, cliché detection
+class ModelTier(Enum):
+    """Provider-agnostic model tier. Each LLMClient subclass maps this to its model string."""
+    GENERATE = "generate"   # comments, notes, post drafts — the more capable model
+    CLASSIFY = "classify"   # relevance scoring, theme extraction — the faster/cheaper model
 
 
-class LLMClient:
+class LLMClient(ABC):
     """
-    Wraps AsyncOpenAI. One instance shared across all modules via dependency injection.
+    Abstract base for all LLM callers. One instance per pipeline run.
 
     Responsibilities:
-    - Enforces structured outputs (response_format) on every call
-    - Logs prompt_tokens, completion_tokens, model, and calling module
-    - Writes token usage to llm_usage SQLite table
-    - Single place to swap the provider (e.g. Anthropic) in future
+    - Maps ModelTier to provider-specific model names
+    - Enforces JSON-only responses (via response_format or system prompt)
+    - Single place to swap providers
     """
 
-    # TODO: implement in feature 05-generator
-    pass
+    @abstractmethod
+    async def complete_json(
+        self,
+        system: str,
+        user: str,
+        *,
+        tier: ModelTier = ModelTier.GENERATE,
+    ) -> str:
+        """Call the model and return a JSON string. Raises on API errors."""
+        ...
+
+
+class GPTClient(LLMClient):
+    """OpenAI GPT client. Uses AsyncOpenAI with json_object response format."""
+
+    _DEFAULT_MODELS: dict[ModelTier, str] = {
+        ModelTier.GENERATE: "gpt-4o",
+        ModelTier.CLASSIFY: "gpt-4o-mini",
+    }
+
+    def __init__(self, models: dict[ModelTier, str] | None = None) -> None:
+        from openai import AsyncOpenAI
+        self._client = AsyncOpenAI()
+        self._models: dict[ModelTier, str] = models or dict(self._DEFAULT_MODELS)
+        if gen := os.environ.get("RUMBO_MODEL_GENERATE"):
+            self._models[ModelTier.GENERATE] = gen
+        if clf := os.environ.get("RUMBO_MODEL_CLASSIFY"):
+            self._models[ModelTier.CLASSIFY] = clf
+
+    async def complete_json(
+        self,
+        system: str,
+        user: str,
+        *,
+        tier: ModelTier = ModelTier.GENERATE,
+    ) -> str:
+        model: str = self._models[tier]
+        completion = await self._client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            response_format={"type": "json_object"},
+        )
+        return completion.choices[0].message.content or ""
+
+
+class ClaudeClient(LLMClient):
+    """
+    Anthropic Claude client. Requires `uv add anthropic`.
+
+    Claude does not natively enforce JSON output via a response_format parameter,
+    so the system prompt must already instruct JSON-only output (which _SYSTEM_PROMPT
+    in analyzer.py already does).
+    """
+
+    _DEFAULT_MODELS: dict[ModelTier, str] = {
+        ModelTier.GENERATE: "claude-opus-5-6",
+        ModelTier.CLASSIFY: "claude-haiku-5-5",
+    }
+
+    def __init__(self, models: dict[ModelTier, str] | None = None) -> None:
+        try:
+            from anthropic import AsyncAnthropic
+            self._client = AsyncAnthropic()
+        except ImportError as exc:
+            raise ImportError(
+                "anthropic package not installed. Run: uv add anthropic"
+            ) from exc
+        self._models: dict[ModelTier, str] = models or dict(self._DEFAULT_MODELS)
+        if gen := os.environ.get("RUMBO_MODEL_GENERATE"):
+            self._models[ModelTier.GENERATE] = gen
+        if clf := os.environ.get("RUMBO_MODEL_CLASSIFY"):
+            self._models[ModelTier.CLASSIFY] = clf
+
+    async def complete_json(
+        self,
+        system: str,
+        user: str,
+        *,
+        tier: ModelTier = ModelTier.GENERATE,
+    ) -> str:
+        model: str = self._models[tier]
+        message = await self._client.messages.create(
+            model=model,
+            max_tokens=2048,
+            system=system,
+            messages=[{"role": "user", "content": user}],
+        )
+        return message.content[0].text if message.content else ""
+
+
+def default_llm_client() -> LLMClient:
+    """Create the default LLMClient from RUMBO_LLM_PROVIDER env var (default: openai)."""
+    provider: str = os.environ.get("RUMBO_LLM_PROVIDER", "openai").lower()
+    if provider == "openai":
+        return GPTClient()
+    if provider == "anthropic":
+        return ClaudeClient()
+    raise ValueError(
+        f"Unknown RUMBO_LLM_PROVIDER: {provider!r}. Expected 'openai' or 'anthropic'."
+    )

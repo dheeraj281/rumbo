@@ -16,13 +16,19 @@ from src.core.storage import (
     get_cached_response,
     get_seen_note_ids,
     get_seen_post_ids,
+    get_unprocessed_notes,
+    get_unprocessed_posts,
     init_db,
+    mark_note_processed,
+    mark_post_processed,
     mark_seen_notes,
     mark_seen_posts,
     save_discovered_notes,
     save_discovered_posts,
     setup_discovery_db,
     track_usage,
+    upsert_seen_note_analysis,
+    upsert_seen_post_analysis,
 )
 
 
@@ -265,6 +271,107 @@ def test_save_discovered_notes_duplicate_silently_skipped() -> None:
     note = _make_note("n_dup")
     assert save_discovered_notes([note]) == 1
     assert save_discovered_notes([note]) == 0
+
+
+# ── get_unprocessed_posts / notes ──────────────────────────────────────────────
+
+def test_get_unprocessed_posts_returns_unprocessed() -> None:
+    save_discovered_posts([_make_post("p1"), _make_post("p2")])
+    rows = get_unprocessed_posts()
+    assert {r["post_id"] for r in rows} == {"p1", "p2"}
+
+
+def test_get_unprocessed_posts_excludes_processed() -> None:
+    save_discovered_posts([_make_post("p1")])
+    mark_post_processed("p1")
+    assert get_unprocessed_posts() == []
+
+
+def test_get_unprocessed_notes_returns_unprocessed() -> None:
+    save_discovered_notes([_make_note("n1"), _make_note("n2")])
+    rows = get_unprocessed_notes()
+    assert {r["note_id"] for r in rows} == {"n1", "n2"}
+
+
+def test_get_unprocessed_notes_excludes_processed() -> None:
+    save_discovered_notes([_make_note("n1")])
+    mark_note_processed("n1")
+    assert get_unprocessed_notes() == []
+
+
+# ── upsert_seen_post_analysis / note ──────────────────────────────────────────
+
+def test_upsert_seen_post_analysis_inserts_new() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    upsert_seen_post_analysis("p1", '{"best_angle": "test"}')
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT analysis_json FROM seen_posts WHERE post_id = 'p1'"
+        ).fetchone()
+    assert row is not None
+    assert row[0] == '{"best_angle": "test"}'
+
+
+def test_upsert_seen_post_analysis_updates_existing_preserves_seen_at() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    upsert_seen_post_analysis("p1", '{"best_angle": "v1"}')
+    with sqlite3.connect(db_path) as conn:
+        seen_at_first = conn.execute(
+            "SELECT seen_at FROM seen_posts WHERE post_id = 'p1'"
+        ).fetchone()[0]
+    upsert_seen_post_analysis("p1", '{"best_angle": "v2"}')
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT seen_at, analysis_json FROM seen_posts WHERE post_id = 'p1'"
+        ).fetchone()
+    assert row[0] == seen_at_first
+    assert row[1] == '{"best_angle": "v2"}'
+
+
+def test_upsert_seen_post_analysis_null_for_skipped() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    upsert_seen_post_analysis("p_skip", None)
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT analysis_json FROM seen_posts WHERE post_id = 'p_skip'"
+        ).fetchone()
+    assert row is not None
+    assert row[0] is None
+
+
+def test_upsert_seen_note_analysis_inserts_new() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    upsert_seen_note_analysis("n1", '{"best_angle": "test"}')
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT analysis_json FROM seen_notes WHERE note_id = 'n1'"
+        ).fetchone()
+    assert row is not None
+    assert row[0] == '{"best_angle": "test"}'
+
+
+# ── mark_post_processed / mark_note_processed ─────────────────────────────────
+
+def test_mark_post_processed_sets_flag() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    save_discovered_posts([_make_post("p1")])
+    mark_post_processed("p1")
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT processed FROM discovered_posts WHERE post_id = 'p1'"
+        ).fetchone()
+    assert row[0] == 1
+
+
+def test_mark_note_processed_sets_flag() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    save_discovered_notes([_make_note("n1")])
+    mark_note_processed("n1")
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT processed FROM discovered_notes WHERE note_id = 'n1'"
+        ).fetchone()
+    assert row[0] == 1
 
 
 # ── seen_posts / seen_notes ────────────────────────────────────────────────────

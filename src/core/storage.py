@@ -46,9 +46,10 @@ def init_db() -> None:
                 fetched_at    TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS seen_posts (
-                post_id  TEXT PRIMARY KEY,
-                platform TEXT NOT NULL DEFAULT 'substack',
-                seen_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+                post_id       TEXT PRIMARY KEY,
+                platform      TEXT NOT NULL DEFAULT 'substack',
+                seen_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+                analysis_json TEXT
             );
         """)
     setup_discovery_db()
@@ -145,9 +146,10 @@ def setup_discovery_db() -> None:
             );
 
             CREATE TABLE IF NOT EXISTS seen_notes (
-                note_id  TEXT PRIMARY KEY,
-                platform TEXT NOT NULL DEFAULT 'substack',
-                seen_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+                note_id       TEXT PRIMARY KEY,
+                platform      TEXT NOT NULL DEFAULT 'substack',
+                seen_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+                analysis_json TEXT
             );
         """)
 
@@ -331,4 +333,78 @@ def mark_seen_notes(note_ids: list[str], platform: str = "substack") -> None:
         conn.executemany(
             "INSERT OR IGNORE INTO seen_notes (note_id, platform) VALUES (?, ?)",
             [(nid, platform) for nid in note_ids],
+        )
+
+
+# ── Analyzer reads/writes ──────────────────────────────────────────────────────
+
+def get_unprocessed_posts() -> list[dict[str, Any]]:
+    """Return all discovered_posts rows where processed = 0."""
+    with _get_conn() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM discovered_posts WHERE processed = 0"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_unprocessed_notes() -> list[dict[str, Any]]:
+    """Return all discovered_notes rows where processed = 0."""
+    with _get_conn() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM discovered_notes WHERE processed = 0"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def upsert_seen_post_analysis(
+    post_id: str,
+    analysis_json: str | None,
+    platform: str = "substack",
+) -> None:
+    """Insert or update seen_posts with analysis_json. Preserves seen_at on conflict."""
+    with _get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO seen_posts (post_id, platform, analysis_json)
+            VALUES (?, ?, ?)
+            ON CONFLICT(post_id) DO UPDATE SET analysis_json = excluded.analysis_json
+            """,
+            (post_id, platform, analysis_json),
+        )
+
+
+def upsert_seen_note_analysis(
+    note_id: str,
+    analysis_json: str | None,
+    platform: str = "substack",
+) -> None:
+    """Insert or update seen_notes with analysis_json. Preserves seen_at on conflict."""
+    with _get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO seen_notes (note_id, platform, analysis_json)
+            VALUES (?, ?, ?)
+            ON CONFLICT(note_id) DO UPDATE SET analysis_json = excluded.analysis_json
+            """,
+            (note_id, platform, analysis_json),
+        )
+
+
+def mark_post_processed(post_id: str) -> None:
+    """Set discovered_posts.processed = 1 for the given post_id."""
+    with _get_conn() as conn:
+        conn.execute(
+            "UPDATE discovered_posts SET processed = 1 WHERE post_id = ?",
+            (post_id,),
+        )
+
+
+def mark_note_processed(note_id: str) -> None:
+    """Set discovered_notes.processed = 1 for the given note_id."""
+    with _get_conn() as conn:
+        conn.execute(
+            "UPDATE discovered_notes SET processed = 1 WHERE note_id = ?",
+            (note_id,),
         )

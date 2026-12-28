@@ -64,11 +64,13 @@ class VoiceProfile(_Base):
 # ── Analysis ──────────────────────────────────────────────────────────────────
 
 class PostAnalysis(_Base):
-    """Output of analyzer.py — one per post passed to the generator."""
+    """Output of analyzer.py — one per post/note passed to the generator."""
     post_url:           str
     post_title:         str
-    key_argument:       str
-    uncovered_angles:   list[str]   # gaps in existing comments
+    body_text:          str         # raw body from post_details / note body
+    body_summary:       str         # LLM-generated summary of the content
+    key_argument:       str         # central claim the post/note is making
+    uncovered_angles:   list[str]   # gaps not covered by existing comments/replies
     best_angle:         str         # chosen angle for comment generation
     relevance_score:    float       # 0.0–1.0; posts below threshold are skipped
 
