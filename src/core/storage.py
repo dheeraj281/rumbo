@@ -17,6 +17,8 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.core.schemas import BaseDraft, PostAnalysis
+
 
 def _db_path() -> str:
     return os.environ.get("RUMBO_DB_PATH", "rumbo.db")
@@ -53,6 +55,7 @@ def init_db() -> None:
             );
         """)
     setup_discovery_db()
+    setup_generator_db()
 
 
 def setup_discovery_db() -> None:
@@ -408,3 +411,71 @@ def mark_note_processed(note_id: str) -> None:
             "UPDATE discovered_notes SET processed = 1 WHERE note_id = ?",
             (note_id,),
         )
+
+
+# ── Generator tables ───────────────────────────────────────────────────────────
+
+def setup_generator_db() -> None:
+    """Create generator-related tables. Called from init_db()."""
+    with _get_conn() as conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS drafts (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                platform        TEXT      NOT NULL,
+                type            TEXT      NOT NULL,
+                content         TEXT      NOT NULL,
+                source          TEXT      NOT NULL DEFAULT 'pipeline',
+                angle_used      TEXT,
+                source_post_url TEXT,
+                relevance_score REAL,
+                status          TEXT      NOT NULL DEFAULT 'needs_review',
+                created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                posted_at       TIMESTAMP
+            );
+        """)
+
+
+# ── Generator reads/writes ─────────────────────────────────────────────────────
+
+def save_draft(draft: BaseDraft) -> int:
+    """Insert a draft into the drafts table. Returns the new row id."""
+    with _get_conn() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO drafts
+                (platform, type, content, source, angle_used,
+                 source_post_url, relevance_score, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                draft.platform,
+                draft.type,
+                draft.content,
+                draft.source,
+                draft.angle_used,
+                draft.source_post_url,
+                draft.relevance_score,
+                draft.status,
+            ),
+        )
+        return cursor.lastrowid  # type: ignore[return-value]
+
+
+def get_analyses_for_generation(
+    platform: str = "substack",
+) -> tuple[list[PostAnalysis], list[PostAnalysis]]:
+    """Return (post_analyses, note_analyses) for all seen items with a stored analysis."""
+    with _get_conn() as conn:
+        post_rows = conn.execute(
+            "SELECT analysis_json FROM seen_posts"
+            " WHERE platform = ? AND analysis_json IS NOT NULL",
+            (platform,),
+        ).fetchall()
+        note_rows = conn.execute(
+            "SELECT analysis_json FROM seen_notes"
+            " WHERE platform = ? AND analysis_json IS NOT NULL",
+            (platform,),
+        ).fetchall()
+    post_analyses = [PostAnalysis.model_validate_json(row[0]) for row in post_rows]
+    note_analyses = [PostAnalysis.model_validate_json(row[0]) for row in note_rows]
+    return post_analyses, note_analyses

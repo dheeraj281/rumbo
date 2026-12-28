@@ -1,27 +1,24 @@
-Active feature: 04-analyzer
-Status: complete — all 6 tasks done, scripts/check.sh passes (188 tests), security review clean
+Active feature: 06-pipeline
+Status: not started — 05-generator complete, ready to plan 06-pipeline
 
-Done:
-- storage.py: get_unprocessed_posts/notes, upsert_seen_post/note_analysis, mark_post/note_processed
-- schemas.py: PostAnalysis extended with body_text and body_summary fields
-- analyzer.py: _compress_comments, _compress_replies, _build_post/note_prompt, _parse_analysis
-- analyzer.py: analyze_post() — fetches post_details + post_comments, calls LLM, skips paywalled
-- analyzer.py: analyze_note() — fetches note_details for replies, calls LLM
-- analyzer.py: run_analyzer() — processes all unprocessed posts+notes, marks each processed
-- llm.py: LLMClient ABC + GPTClient + ClaudeClient + default_llm_client()
-- tests/substack/test_analyzer.py: 40 tests (all passing) using _MockLLMClient test double
-- tests/core/test_storage.py: 10 new tests for analyzer storage functions
+Done (05-generator):
+- storage.py: setup_generator_db(), save_draft(), get_analyses_for_generation()
+- schemas.py: BaseDraft updated — added source, angle_used; status default → needs_review
+- core/generator.py: BaseGenerator — generate_from_draft() abstract; generate_comment(draft_type); generate_content(list[PostAnalysis])
+- substack/generator.py: _slop_check(), _voice_summary() (full voice context), generate_comment(), generate_content(), generate_from_draft(), run_generator()
+- tests/substack/test_generator.py: 22 tests (all passing) using _MockLLMClient
+- tests/core/test_storage.py: 6 new generator storage tests
+- scripts/check.sh: 216 tests, ruff clean, mypy clean
 
 Decisions:
-- LLMClient ABC replaces direct AsyncOpenAI; switch provider via RUMBO_LLM_PROVIDER env var
-- ModelTier.CLASSIFY (gpt-4o-mini) for analyzer — classification not generation
-- Removed broken already_seen filter from run_analyzer; get_unprocessed_posts(processed=0) is enough
-- LLMClient injected as param, created once in run_analyzer (not per post/note)
+- update_draft_status(draft_id, status) deferred to feature 07 (dashboard)
+- llm_usage cost tracking deferred to v2
+- generate_content() picks highest relevance_score programmatically — no extra LLM call
+- generate_from_draft() is an abstract method on BaseGenerator — every platform must implement it
 
 Next:
-- Feature 05-Generator: SubstackGenerator(BaseGenerator) in src/substack/generator.py
-- Run /plan-feature for 05-generator before writing any code
-- BaseGenerator stub already exists in src/core/generator.py (see architecture.md)
+- Run /plan-feature 06-pipeline — substack pipeline.py + master pipeline.py runner
+- Feature 07 needs update_draft_status() storage helper (approve/reject/post)
 
 Blockers:
 - None

@@ -32,17 +32,28 @@ class BaseGenerator(ABC):
         self.llm   = llm
 
     @abstractmethod
-    async def generate_comment(self, analysis: PostAnalysis) -> list[BaseDraft]:
+    async def generate_comment(
+        self, analysis: PostAnalysis, draft_type: str = "comment"
+    ) -> list[BaseDraft]:
         """
-        Generate 2-3 comment draft options for a single post.
-        Each draft must have type="comment" and content stripped of avoid_phrases.
+        Generate 1–3 drafts for a single post or note analysis.
+        draft_type: "comment" (80–300 words) or "note" (50–150 words).
         """
         ...
 
     @abstractmethod
-    async def generate_content(self, trend_summary: str) -> BaseDraft:
+    async def generate_content(self, analyses: list[PostAnalysis]) -> BaseDraft:
         """
-        Generate one platform-native content draft (note, thread, post, etc.)
-        based on the week's trending themes.
+        Generate one trend note per run. Picks the highest relevance_score as seed.
+        """
+        ...
+
+    @abstractmethod
+    async def generate_from_draft(
+        self, rough_draft: str, keywords: list[str]
+    ) -> BaseDraft:
+        """
+        Polish a user-supplied rough draft into a note in their voice.
+        Never changes the user's argument — only language and structure.
         """
         ...

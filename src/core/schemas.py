@@ -8,7 +8,7 @@ extend the base classes here.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -80,12 +80,14 @@ class PostAnalysis(_Base):
 class BaseDraft(_Base):
     """
     Base for all generated content drafts across all platforms.
-    Stored in SQLite drafts table with status=pending.
+    Stored in SQLite drafts table with status=needs_review.
     """
     platform:           str
-    type:               str         # comment | note | post
+    type:               str               # comment | note
     content:            str
-    source_post_url:    str | None  = None
-    relevance_score:    float | None = None
-    status:             str         = "pending"   # pending | approved | posted
-    created_at:         datetime    = datetime.utcnow()
+    source:             str               = "pipeline"   # pipeline | user_draft
+    angle_used:         str | None        = None
+    source_post_url:    str | None        = None
+    relevance_score:    float | None      = None
+    status:             str               = "needs_review"   # needs_review | approved | posted | rejected
+    created_at:         datetime          = datetime.now(UTC)
