@@ -1,24 +1,27 @@
 Active feature: 04-analyzer
-Status: not started — Feature 03 complete, ready to plan Feature 04
+Status: complete — all 6 tasks done, scripts/check.sh passes (188 tests), security review clean
 
 Done:
-- src/core/schemas.py — ToneAxes + rich VoiceProfile model (20+ fields, Literal types)
-- src/core/voice_profile.py — load_voice_profile(), build_voice_profile(), DEFAULT_VOICE_PROFILE
-- src/substack/voice_profile.json — Reddit seed profile for u/Strange_Net_273
-- tests/core/test_schemas.py — 8 schema tests
-- tests/core/test_voice_profile.py — 13 voice profile tests
-- All checks pass: 138 passed, ruff clean, mypy clean
+- storage.py: get_unprocessed_posts/notes, upsert_seen_post/note_analysis, mark_post/note_processed
+- schemas.py: PostAnalysis extended with body_text and body_summary fields
+- analyzer.py: _compress_comments, _compress_replies, _build_post/note_prompt, _parse_analysis
+- analyzer.py: analyze_post() — fetches post_details + post_comments, calls LLM, skips paywalled
+- analyzer.py: analyze_note() — fetches note_details for replies, calls LLM
+- analyzer.py: run_analyzer() — processes all unprocessed posts+notes, marks each processed
+- llm.py: LLMClient ABC + GPTClient + ClaudeClient + default_llm_client()
+- tests/substack/test_analyzer.py: 40 tests (all passing) using _MockLLMClient test double
+- tests/core/test_storage.py: 10 new tests for analyzer storage functions
 
 Decisions:
-- File-based JSON instead of DB for voice profile — solo-user experimentation; simpler to swap
-- Default path: src/substack/voice_profile.json (overridable via RUMBO_VOICE_PROFILE_PATH)
-- OpenAI client injected as param in build_voice_profile() for testability (no LLMClient stub yet)
-- No TTL / auto-rebuild — user controls when to run --rebuild-voice
+- LLMClient ABC replaces direct AsyncOpenAI; switch provider via RUMBO_LLM_PROVIDER env var
+- ModelTier.CLASSIFY (gpt-4o-mini) for analyzer — classification not generation
+- Removed broken already_seen filter from run_analyzer; get_unprocessed_posts(processed=0) is enough
+- LLMClient injected as param, created once in run_analyzer (not per post/note)
 
 Next:
-- Run /plan-feature for Feature 04 (Analyzer) — reads discovered posts against voice profile,
-  detects comment/note opportunities, scores them
-- Before starting: read docs/ROADMAP.md to confirm feature 04 folder name and scope
+- Feature 05-Generator: SubstackGenerator(BaseGenerator) in src/substack/generator.py
+- Run /plan-feature for 05-generator before writing any code
+- BaseGenerator stub already exists in src/core/generator.py (see architecture.md)
 
 Blockers:
 - None
