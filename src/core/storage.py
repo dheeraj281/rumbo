@@ -542,3 +542,80 @@ def get_analyses_for_generation(
     post_analyses = [PostAnalysis.model_validate_json(row[0]) for row in post_rows]
     note_analyses = [PostAnalysis.model_validate_json(row[0]) for row in note_rows]
     return post_analyses, note_analyses
+
+
+# ── Dashboard reads/writes ─────────────────────────────────────────────────────
+
+def get_pending_drafts() -> list[dict[str, Any]]:
+    """Return all drafts with status='needs_review', ordered by created_at DESC."""
+    with _get_conn() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM drafts WHERE status = 'needs_review' ORDER BY created_at DESC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_approved_drafts(limit: int = 50) -> list[dict[str, Any]]:
+    """Return approved drafts, most recent first."""
+    with _get_conn() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM drafts WHERE status = 'approved'"
+            " ORDER BY created_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_draft_counts() -> dict[str, int]:
+    """Return {'needs_review': N, 'approved': N} for the dashboard stat bar."""
+    with _get_conn() as conn:
+        rows = conn.execute(
+            "SELECT status, COUNT(*) FROM drafts"
+            " WHERE status IN ('needs_review', 'approved') GROUP BY status"
+        ).fetchall()
+    counts: dict[str, int] = {"needs_review": 0, "approved": 0}
+    for status, count in rows:
+        counts[status] = count
+    return counts
+
+
+def get_recent_pipeline_runs(limit: int = 20) -> list[dict[str, Any]]:
+    """Return most recent pipeline_runs rows, ordered by run_at DESC."""
+    with _get_conn() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM pipeline_runs ORDER BY run_at DESC, id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_post_by_url(url: str) -> dict[str, Any] | None:
+    """Return discovered_posts row where url matches, or None."""
+    with _get_conn() as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT * FROM discovered_posts WHERE url = ?",
+            (url,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def update_draft_status(draft_id: int, status: str) -> None:
+    """Set drafts.status for the given id."""
+    with _get_conn() as conn:
+        conn.execute(
+            "UPDATE drafts SET status = ? WHERE id = ?",
+            (status, draft_id),
+        )
+
+
+def update_draft_content(draft_id: int, content: str) -> None:
+    """Overwrite drafts.content for the given id."""
+    with _get_conn() as conn:
+        conn.execute(
+            "UPDATE drafts SET content = ? WHERE id = ?",
+            (content, draft_id),
+        )

@@ -15,7 +15,12 @@ from src.core.storage import (
     get_active_keywords,
     get_active_watchlist_entries,
     get_analyses_for_generation,
+    get_approved_drafts,
     get_cached_response,
+    get_draft_counts,
+    get_pending_drafts,
+    get_post_by_url,
+    get_recent_pipeline_runs,
     get_seen_note_ids,
     get_seen_post_ids,
     get_unprocessed_notes,
@@ -32,6 +37,8 @@ from src.core.storage import (
     setup_discovery_db,
     setup_pipeline_db,
     track_usage,
+    update_draft_content,
+    update_draft_status,
     upsert_seen_note_analysis,
     upsert_seen_post_analysis,
 )
@@ -575,3 +582,113 @@ def test_save_pipeline_run_quota_exceeded_status() -> None:
 def test_save_pipeline_run_discovery_failed_status() -> None:
     row_id = _save_run(status="discovery_failed", posts_discovered=0, notes_discovered=0)
     assert row_id >= 1
+
+
+# ── Dashboard reads/writes ─────────────────────────────────────────────────────
+
+def test_get_pending_drafts_returns_needs_review() -> None:
+    save_draft(_make_draft(content="pending one", status="needs_review"))
+    save_draft(_make_draft(content="pending two", status="needs_review"))
+    save_draft(_make_draft(content="approved", status="approved"))
+    rows = get_pending_drafts()
+    contents = {r["content"] for r in rows}
+    assert "pending one" in contents
+    assert "pending two" in contents
+    assert "approved" not in contents
+
+
+def test_get_pending_drafts_excludes_rejected() -> None:
+    save_draft(_make_draft(content="rejected draft", status="rejected"))
+    rows = get_pending_drafts()
+    assert all(r["content"] != "rejected draft" for r in rows)
+
+
+def test_get_pending_drafts_empty_when_none() -> None:
+    assert get_pending_drafts() == []
+
+
+def test_get_approved_drafts_returns_approved_only() -> None:
+    save_draft(_make_draft(content="approved one", status="approved"))
+    save_draft(_make_draft(content="pending", status="needs_review"))
+    rows = get_approved_drafts()
+    assert len(rows) == 1
+    assert rows[0]["content"] == "approved one"
+
+
+def test_get_approved_drafts_respects_limit() -> None:
+    for i in range(5):
+        save_draft(_make_draft(content=f"approved {i}", status="approved"))
+    rows = get_approved_drafts(limit=3)
+    assert len(rows) == 3
+
+
+def test_get_draft_counts_correct() -> None:
+    save_draft(_make_draft(status="needs_review"))
+    save_draft(_make_draft(status="needs_review"))
+    save_draft(_make_draft(status="approved"))
+    save_draft(_make_draft(status="rejected"))
+    counts = get_draft_counts()
+    assert counts["needs_review"] == 2
+    assert counts["approved"] == 1
+
+
+def test_get_draft_counts_empty_db() -> None:
+    counts = get_draft_counts()
+    assert counts == {"needs_review": 0, "approved": 0}
+
+
+def test_get_recent_pipeline_runs_ordered_desc() -> None:
+    _save_run(status="ok")
+    _save_run(status="quota_exceeded")
+    rows = get_recent_pipeline_runs()
+    assert len(rows) == 2
+    assert rows[0]["status"] == "quota_exceeded"
+
+
+def test_get_recent_pipeline_runs_respects_limit() -> None:
+    for _ in range(5):
+        _save_run()
+    rows = get_recent_pipeline_runs(limit=2)
+    assert len(rows) == 2
+
+
+def test_get_recent_pipeline_runs_empty() -> None:
+    assert get_recent_pipeline_runs() == []
+
+
+def test_get_post_by_url_returns_match() -> None:
+    post = {**_make_post("p_url"), "url": "https://example.com/post/abc"}
+    save_discovered_posts([post])
+    result = get_post_by_url("https://example.com/post/abc")
+    assert result is not None
+    assert result["post_id"] == "p_url"
+
+
+def test_get_post_by_url_returns_none_on_miss() -> None:
+    assert get_post_by_url("https://example.com/nonexistent") is None
+
+
+def test_update_draft_status_changes_status() -> None:
+    draft_id = save_draft(_make_draft(status="needs_review"))
+    update_draft_status(draft_id, "approved")
+    rows = get_approved_drafts()
+    assert any(r["id"] == draft_id for r in rows)
+
+
+def test_update_draft_status_to_rejected_removed_from_pending() -> None:
+    draft_id = save_draft(_make_draft(status="needs_review"))
+    update_draft_status(draft_id, "rejected")
+    pending = get_pending_drafts()
+    assert all(r["id"] != draft_id for r in pending)
+
+
+def test_update_draft_content_overwrites() -> None:
+    draft_id = save_draft(_make_draft(content="original content"))
+    update_draft_content(draft_id, "edited content")
+    db_path = os.environ["RUMBO_DB_PATH"]
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT content FROM drafts WHERE id = ?", (draft_id,)
+        ).fetchone()
+    assert row is not None
+    assert row[0] == "edited content"

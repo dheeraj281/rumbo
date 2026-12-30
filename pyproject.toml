@@ -20,6 +20,7 @@ dependencies = [
     # Scheduler
     "apscheduler>=3.11",
     "pyyaml>=6.0.5",
+    "python-multipart>=0.0.37",
 ]
 
 [dependency-groups]
