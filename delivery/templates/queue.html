@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Review queue — Rumbo{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">Review queue</h1>
+  <a href="/polish" class="btn">Polish a draft</a>
+</div>
+
+{# ── Stat bar ─────────────────────────────────────────────────────────────── #}
+<div class="stat-bar">
+  <div class="stat-cell">
+    <div class="stat-label">Waiting for you</div>
+    <div class="stat-value">{{ counts.needs_review }} draft{{ 's' if counts.needs_review != 1 }}</div>
+  </div>
+  <div class="stat-cell">
+    <div class="stat-label">Approved, ready to copy</div>
+    <div class="stat-value">{{ counts.approved }} draft{{ 's' if counts.approved != 1 }}</div>
+  </div>
+  <div class="stat-cell">
+    <div class="stat-label">Last pipeline run</div>
+    {% if last_run %}
+      <div class="stat-value">
+        {% if last_run.status == 'ok' %}Finished{% elif last_run.status == 'quota_exceeded' %}Quota exceeded{% else %}Discovery failed{% endif %}
+        {{ last_run.run_at[:10] }}
+      </div>
+    {% else %}
+      <div class="stat-value" style="color:var(--text-secondary)">No runs yet</div>
+    {% endif %}
+  </div>
+</div>
+
+{# ── Tab + filter bar ─────────────────────────────────────────────────────── #}
+{% set all_drafts = pending + approved %}
+{% set notes_count    = all_drafts | selectattr('type', 'equalto', 'note')    | list | length %}
+{% set posts_count    = all_drafts | selectattr('type', 'equalto', 'post')    | list | length %}
+{% set comments_count = all_drafts | selectattr('type', 'equalto', 'comment') | list | length %}
+
+<div class="tab-row">
+  <div class="tabs">
+    <a href="/?tab=notes&status={{ filter_status }}&sort={{ filter_sort }}&q={{ filter_q }}"
+       class="tab-btn {% if active_tab == 'notes' %}active{% endif %}">
+      Notes <span class="tab-count">{{ notes_count }}</span>
+    </a>
+    <a href="/?tab=posts&status={{ filter_status }}&sort={{ filter_sort }}&q={{ filter_q }}"
+       class="tab-btn {% if active_tab == 'posts' %}active{% endif %}">
+      Posts <span class="tab-count">{{ posts_count }}</span>
+    </a>
+    <a href="/?tab=comments&status={{ filter_status }}&sort={{ filter_sort }}&q={{ filter_q }}"
+       class="tab-btn {% if active_tab == 'comments' %}active{% endif %}">
+      Comments <span class="tab-count">{{ comments_count }}</span>
+    </a>
+  </div>
+  <form method="get" action="/" class="filter-bar">
+    <input type="hidden" name="tab" value="{{ active_tab }}">
+    <input type="text" name="q" value="{{ filter_q }}" placeholder="Search drafts" class="filter-search">
+    <select name="status" class="filter-select" onchange="this.form.submit()">
+      <option value="any"          {% if filter_status == 'any' %}selected{% endif %}>Any status</option>
+      <option value="needs_review" {% if filter_status == 'needs_review' %}selected{% endif %}>Needs review</option>
+      <option value="approved"     {% if filter_status == 'approved' %}selected{% endif %}>Approved</option>
+      <option value="rejected"     {% if filter_status == 'rejected' %}selected{% endif %}>Rejected</option>
+    </select>
+    <select name="sort" class="filter-select" onchange="this.form.submit()">
+      <option value="newest"    {% if filter_sort == 'newest' %}selected{% endif %}>Newest first</option>
+      <option value="oldest"    {% if filter_sort == 'oldest' %}selected{% endif %}>Oldest first</option>
+      <option value="relevance" {% if filter_sort == 'relevance' %}selected{% endif %}>Highest relevance</option>
+    </select>
+  </form>
+</div>
+
+{# ── Draft list ───────────────────────────────────────────────────────────── #}
+{% set tab_type = 'note' if active_tab == 'notes' else ('post' if active_tab == 'posts' else 'comment') %}
+
+{% if filter_status == 'any' or filter_status == 'needs_review' %}
+  {% set show_pending = pending | selectattr('type', 'equalto', tab_type) | list %}
+{% else %}
+  {% set show_pending = [] %}
+{% endif %}
+
+{% if filter_status == 'any' or filter_status == 'approved' %}
+  {% set show_approved = approved | selectattr('type', 'equalto', tab_type) | list %}
+{% else %}
+  {% set show_approved = [] %}
+{% endif %}
+
+{% set show_all = show_pending + show_approved %}
+
+{% if filter_q %}
+  {% set show_all = show_all | selectattr('content', 'search', filter_q) | list %}
+{% endif %}
+
+{% if filter_sort == 'relevance' %}
+  {% set show_all = show_all | sort(attribute='relevance_score', reverse=true) %}
+{% endif %}
+
+{% if show_all %}
+  {% for draft in show_all %}
+    {% include "partials/draft_card.html" %}
+  {% endfor %}
+{% else %}
+  <div class="empty-state">No drafts here yet.</div>
+{% endif %}
+
+{% endblock %}

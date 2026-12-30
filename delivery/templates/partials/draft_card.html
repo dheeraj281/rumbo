@@ -1,0 +1,122 @@
+{# draft_card.html — included per draft in queue.html #}
+{% set is_pending  = draft.status == 'needs_review' %}
+{% set is_approved = draft.status == 'approved' %}
+{% set is_user     = draft.source == 'user_draft' %}
+{% set card_id     = 'draft-' ~ draft.id %}
+
+<div class="draft-card" id="{{ card_id }}">
+  {# ── Left column ── #}
+  <div>
+    <div class="draft-badges">
+      {% if is_pending %}
+        <span class="badge badge-review">Needs review</span>
+      {% elif is_approved %}
+        <span class="badge badge-approved">Approved</span>
+      {% endif %}
+      {% if is_user %}
+        <span class="badge badge-draft">Your draft</span>
+      {% endif %}
+    </div>
+
+    {# Comment context block #}
+    {% if draft.type == 'comment' and draft.source_post_url %}
+      <div class="comment-context">
+        <div class="comment-context-source">
+          Replying to
+          {% if draft.source_post_title %}
+            <a href="{{ draft.source_post_url }}" target="_blank" rel="noopener">{{ draft.source_post_title }}</a>
+            {% if draft.source_post_author %} by {{ draft.source_post_author }}{% endif %}
+          {% else %}
+            <a href="{{ draft.source_post_url }}" target="_blank" rel="noopener">{{ draft.source_post_url }}</a>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+
+    {# Draft body — read view #}
+    {% set words = draft.content.split() %}
+    {% set is_long = words | length > 200 %}
+    <p class="draft-body" id="{{ card_id }}-body">
+      {%- if is_long -%}
+        {{ words[:200] | join(' ') }}…
+      {%- else -%}
+        {{ draft.content }}
+      {%- endif -%}
+    </p>
+    {% if is_long %}
+      <button class="draft-read-more" data-card="{{ card_id }}" data-content="{{ draft.content }}" onclick="toggleReadMore(this.dataset.card, this.dataset.content)">Read full draft</button>
+    {% endif %}
+
+    {# Inline edit textarea (hidden by default) #}
+    <textarea class="draft-textarea" id="{{ card_id }}-textarea">{{ draft.content }}</textarea>
+
+    {# Action buttons #}
+    <div class="draft-actions" id="{{ card_id }}-actions">
+      {% if is_pending %}
+        {# Approve form — submits edited content + sets approved #}
+        <form method="post" action="/drafts/{{ draft.id }}/approve" id="{{ card_id }}-approve-form">
+          <input type="hidden" name="content" id="{{ card_id }}-approve-content" value="{{ draft.content }}">
+          <button type="submit" class="btn btn-primary">Approve</button>
+        </form>
+        <button class="btn" onclick="toggleEdit('{{ card_id }}')">Edit</button>
+        <form method="post" action="/drafts/{{ draft.id }}/reject">
+          <button type="submit" class="btn btn-ghost">Reject</button>
+        </form>
+      {% elif is_approved %}
+        <button class="btn" data-content="{{ draft.content }}" onclick="copyText(this.dataset.content, this)">Copy text</button>
+        <button class="btn btn-ghost" onclick="toggleEdit('{{ card_id }}')">Edit</button>
+        {# Edit save form for approved drafts #}
+        <form method="post" action="/drafts/{{ draft.id }}/edit" id="{{ card_id }}-edit-form" style="display:none">
+          <input type="hidden" name="content" id="{{ card_id }}-edit-content" value="{{ draft.content }}">
+          <button type="submit" class="btn btn-primary">Save</button>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+
+  {# ── Right column — metadata ── #}
+  <div class="draft-meta">
+    {% if draft.relevance_score is not none %}
+      <div class="meta-item">
+        <div class="meta-label">Relevance</div>
+        <div class="relevance-score">{{ "%.2f" | format(draft.relevance_score) }}</div>
+        <div class="relevance-bar">
+          <div class="relevance-fill" style="width: {{ (draft.relevance_score * 100) | int }}%"></div>
+        </div>
+      </div>
+    {% endif %}
+
+    {% if draft.angle_used %}
+      <div class="meta-item">
+        <div class="meta-label">{{ 'Topic' if is_user else 'Angle used' }}</div>
+        <div class="meta-value">{{ draft.angle_used }}</div>
+      </div>
+    {% endif %}
+
+    {% if draft.source_post_url and draft.type != 'comment' %}
+      <div class="meta-item">
+        <div class="meta-label">Inspired by</div>
+        {% if draft.source_post_title %}
+          <a href="{{ draft.source_post_url }}" target="_blank" rel="noopener" class="meta-link">
+            {{ draft.source_post_title }}
+            {% if draft.source_post_author %} by {{ draft.source_post_author }}{% endif %}
+          </a>
+        {% else %}
+          <a href="{{ draft.source_post_url }}" target="_blank" rel="noopener" class="meta-link">{{ draft.source_post_url }}</a>
+        {% endif %}
+      </div>
+    {% endif %}
+
+    {% if is_user %}
+      <div class="meta-item">
+        <div class="meta-label">Length</div>
+        <div class="meta-value">{{ draft.word_count }} words</div>
+      </div>
+    {% endif %}
+
+    <div class="meta-item">
+      <div class="meta-label">Created</div>
+      <div class="meta-value">{{ draft.created_at[:10] }}</div>
+    </div>
+  </div>
+</div>
