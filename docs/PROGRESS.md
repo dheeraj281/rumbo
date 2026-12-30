@@ -1,24 +1,24 @@
-Active feature: 06-pipeline
-Status: not started — 05-generator complete, ready to plan 06-pipeline
+Active feature: 07-dashboard
+Status: not started — all feature 06 tasks complete, check.sh passes (237 tests)
 
-Done (05-generator):
-- storage.py: setup_generator_db(), save_draft(), get_analyses_for_generation()
-- schemas.py: BaseDraft updated — added source, angle_used; status default → needs_review
-- core/generator.py: BaseGenerator — generate_from_draft() abstract; generate_comment(draft_type); generate_content(list[PostAnalysis])
-- substack/generator.py: _slop_check(), _voice_summary() (full voice context), generate_comment(), generate_content(), generate_from_draft(), run_generator()
-- tests/substack/test_generator.py: 22 tests (all passing) using _MockLLMClient
-- tests/core/test_storage.py: 6 new generator storage tests
-- scripts/check.sh: 216 tests, ruff clean, mypy clean
+Done (06-pipeline):
+- src/substack/analyzer.py: AnalyzerResult dataclass; run_analyzer() returns it
+- src/substack/generator.py: GeneratorResult extended with skipped/errors; per-item skip-and-continue
+- src/core/storage.py: pipeline_runs table, setup_pipeline_db(), save_pipeline_run()
+- src/substack/pipeline.py: PipelineResult + run_pipeline() (discovery → analyzer → generator)
+- pipeline.py: top-level CLI (--platform, --rebuild-voice --username); exits 1 on non-ok status
+- 237 tests passing; 11 new pipeline tests cover all must-never guarantees
 
 Decisions:
-- update_draft_status(draft_id, status) deferred to feature 07 (dashboard)
-- llm_usage cost tracking deferred to v2
-- generate_content() picks highest relevance_score programmatically — no extra LLM call
-- generate_from_draft() is an abstract method on BaseGenerator — every platform must implement it
+- GeneratorResult.skipped/errors added with defaults — non-breaking change
+- Module-level imports in pipeline.py for test patchability (no circular imports)
+- APScheduler deferred to feature 08/09 — pending free hosting research (Render, Railway, Fly.io free tiers differ on always-on worker support); pipeline is pure async so no changes needed when scheduler arrives
+- update_draft_status() deferred to feature 07 (dashboard needs it)
 
 Next:
-- Run /plan-feature 06-pipeline — substack pipeline.py + master pipeline.py runner
-- Feature 07 needs update_draft_status() storage helper (approve/reject/post)
+- Start feature 07-dashboard — run /plan-feature before touching any file
+- Dashboard reads pipeline_runs (run history) and drafts (review queue) via storage.py
+- Needs update_draft_status(draft_id, status) storage helper (approve/reject/post)
 
 Blockers:
 - None

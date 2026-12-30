@@ -56,6 +56,7 @@ def init_db() -> None:
         """)
     setup_discovery_db()
     setup_generator_db()
+    setup_pipeline_db()
 
 
 def setup_discovery_db() -> None:
@@ -433,6 +434,68 @@ def setup_generator_db() -> None:
                 posted_at       TIMESTAMP
             );
         """)
+
+
+def setup_pipeline_db() -> None:
+    """Create pipeline-related tables. Called from init_db()."""
+    with _get_conn() as conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS pipeline_runs (
+                id                INTEGER PRIMARY KEY AUTOINCREMENT,
+                platform          TEXT    NOT NULL,
+                posts_discovered  INTEGER NOT NULL DEFAULT 0,
+                notes_discovered  INTEGER NOT NULL DEFAULT 0,
+                sources_failed    TEXT    NOT NULL DEFAULT '[]',
+                posts_analyzed    INTEGER NOT NULL DEFAULT 0,
+                notes_analyzed    INTEGER NOT NULL DEFAULT 0,
+                drafts_generated  INTEGER NOT NULL DEFAULT 0,
+                skipped           INTEGER NOT NULL DEFAULT 0,
+                status            TEXT    NOT NULL,
+                errors            TEXT    NOT NULL DEFAULT '[]',
+                run_at            TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+            );
+        """)
+
+
+# ── Pipeline reads/writes ──────────────────────────────────────────────────────
+
+def save_pipeline_run(
+    *,
+    platform: str,
+    posts_discovered: int,
+    notes_discovered: int,
+    sources_failed: list[str],
+    posts_analyzed: int,
+    notes_analyzed: int,
+    drafts_generated: int,
+    skipped: int,
+    status: str,
+    errors: list[str],
+) -> int:
+    """Insert a pipeline run record. Returns the new row id."""
+    with _get_conn() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO pipeline_runs
+                (platform, posts_discovered, notes_discovered, sources_failed,
+                 posts_analyzed, notes_analyzed, drafts_generated, skipped,
+                 status, errors)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                platform,
+                posts_discovered,
+                notes_discovered,
+                json.dumps(sources_failed),
+                posts_analyzed,
+                notes_analyzed,
+                drafts_generated,
+                skipped,
+                status,
+                json.dumps(errors),
+            ),
+        )
+        return cursor.lastrowid  # type: ignore[return-value]
 
 
 # ── Generator reads/writes ─────────────────────────────────────────────────────

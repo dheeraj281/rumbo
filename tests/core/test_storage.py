@@ -28,7 +28,9 @@ from src.core.storage import (
     save_discovered_notes,
     save_discovered_posts,
     save_draft,
+    save_pipeline_run,
     setup_discovery_db,
+    setup_pipeline_db,
     track_usage,
     upsert_seen_note_analysis,
     upsert_seen_post_analysis,
@@ -496,3 +498,80 @@ def test_get_analyses_for_generation_filters_by_platform() -> None:
     post_analyses, _ = get_analyses_for_generation("substack")
     assert len(post_analyses) == 1
     mark_seen_notes(["y1"])  # must not raise
+
+
+# ── pipeline_runs ───────────────────────────────────────────────────────────────
+
+def _save_run(**overrides: object) -> int:
+    defaults: dict[str, object] = dict(
+        platform="substack",
+        posts_discovered=5,
+        notes_discovered=3,
+        sources_failed=[],
+        posts_analyzed=5,
+        notes_analyzed=3,
+        drafts_generated=8,
+        skipped=0,
+        status="ok",
+        errors=[],
+    )
+    defaults.update(overrides)
+    return save_pipeline_run(**defaults)  # type: ignore[arg-type]
+
+
+def test_setup_pipeline_db_is_idempotent() -> None:
+    setup_pipeline_db()
+    setup_pipeline_db()
+
+
+def test_init_db_creates_pipeline_runs_table() -> None:
+    import sqlite3
+    db_path = os.environ["RUMBO_DB_PATH"]
+    conn = sqlite3.connect(db_path)
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    conn.close()
+    assert "pipeline_runs" in tables
+
+
+def test_save_pipeline_run_inserts_and_returns_id() -> None:
+    row_id = _save_run()
+    assert isinstance(row_id, int)
+    assert row_id >= 1
+
+
+def test_save_pipeline_run_stores_all_fields() -> None:
+    _save_run(
+        platform="substack",
+        posts_discovered=2,
+        notes_discovered=1,
+        sources_failed=["category_feed"],
+        posts_analyzed=2,
+        notes_analyzed=1,
+        drafts_generated=3,
+        skipped=1,
+        status="ok",
+        errors=["post p1: timeout"],
+    )
+    db_path = os.environ["RUMBO_DB_PATH"]
+    conn = sqlite3.connect(db_path)
+    row = conn.execute("SELECT * FROM pipeline_runs ORDER BY id DESC LIMIT 1").fetchone()
+    conn.close()
+    assert row is not None
+    # columns: id, platform, posts_discovered, notes_discovered, sources_failed,
+    #          posts_analyzed, notes_analyzed, drafts_generated, skipped, status, errors, run_at
+    assert row[1] == "substack"
+    assert row[2] == 2       # posts_discovered
+    assert row[4] == '["category_feed"]'  # sources_failed JSON
+    assert row[8] == 1       # skipped
+    assert row[9] == "ok"    # status
+    assert row[10] == '["post p1: timeout"]'  # errors JSON
+
+
+def test_save_pipeline_run_quota_exceeded_status() -> None:
+    row_id = _save_run(status="quota_exceeded", drafts_generated=0)
+    assert row_id >= 1
+
+
+def test_save_pipeline_run_discovery_failed_status() -> None:
+    row_id = _save_run(status="discovery_failed", posts_discovered=0, notes_discovered=0)
+    assert row_id >= 1

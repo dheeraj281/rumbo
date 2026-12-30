@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
@@ -282,6 +282,8 @@ class SubstackGenerator(BaseGenerator):
 class GeneratorResult:
     platform:     str
     drafts_saved: int
+    skipped:      int = 0
+    errors:       list[str] = field(default_factory=list)
 
 
 async def run_generator(platform: str = "substack") -> GeneratorResult:
@@ -290,8 +292,11 @@ async def run_generator(platform: str = "substack") -> GeneratorResult:
       1. generate_comment() per post analysis
       2. generate_comment() per note analysis (draft_type="note")
       3. generate_content() once using all post analyses
-    Saves all drafts to storage.
+    Saves all drafts to storage. QuotaExceededError stops immediately; other
+    per-item errors are skipped and recorded in GeneratorResult.errors.
     """
+    from src.core.http_client import QuotaExceededError
+
     voice = load_voice_profile()
     llm   = default_llm_client()
     gen   = SubstackGenerator(voice, llm)
@@ -299,18 +304,41 @@ async def run_generator(platform: str = "substack") -> GeneratorResult:
     post_analyses, note_analyses = storage.get_analyses_for_generation(platform)
 
     drafts: list[BaseDraft] = []
+    skipped: int = 0
+    errors: list[str] = []
 
     for analysis in post_analyses:
-        drafts.extend(await gen.generate_comment(analysis, draft_type="comment"))
+        try:
+            drafts.extend(await gen.generate_comment(analysis, draft_type="comment"))
+        except QuotaExceededError:
+            raise
+        except Exception as exc:
+            skipped += 1
+            errors.append(f"post {analysis.post_url}: {exc}")
+            _log.error("generator: post_url=%s — %s", analysis.post_url, exc)
 
     for analysis in note_analyses:
-        drafts.extend(await gen.generate_comment(analysis, draft_type="note"))
+        try:
+            drafts.extend(await gen.generate_comment(analysis, draft_type="note"))
+        except QuotaExceededError:
+            raise
+        except Exception as exc:
+            skipped += 1
+            errors.append(f"note {analysis.post_url}: {exc}")
+            _log.error("generator: note_url=%s — %s", analysis.post_url, exc)
 
     if post_analyses:
-        drafts.append(await gen.generate_content(post_analyses))
+        try:
+            drafts.append(await gen.generate_content(post_analyses))
+        except QuotaExceededError:
+            raise
+        except Exception as exc:
+            skipped += 1
+            errors.append(f"content: {exc}")
+            _log.error("generator: generate_content failed — %s", exc)
 
     for draft in drafts:
         storage.save_draft(draft)
 
     _log.info("generator: saved %d drafts for platform=%s", len(drafts), platform)
-    return GeneratorResult(platform=platform, drafts_saved=len(drafts))
+    return GeneratorResult(platform=platform, drafts_saved=len(drafts), skipped=skipped, errors=errors)

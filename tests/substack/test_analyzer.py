@@ -18,6 +18,7 @@ from src.substack._models import (
 )
 from src.substack._models import NoteDetailsResult
 from src.substack.analyzer import (
+    AnalyzerResult,
     _build_note_prompt,
     _build_post_prompt,
     _compress_comments,
@@ -587,3 +588,74 @@ class TestRunAnalyzer:
         await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
         mocks["upsert_seen_note_analysis"].assert_called_once()
         mocks["mark_note_processed"].assert_called_once_with("n1")
+
+
+# ── AnalyzerResult ─────────────────────────────────────────────────────────────
+
+class TestAnalyzerResult:
+    @pytest.mark.anyio
+    async def test_returns_analyzer_result_instance(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_storage(monkeypatch, post_rows=[_make_post_row("p1")])
+        monkeypatch.setattr(
+            "src.substack.analyzer.analyze_post",
+            AsyncMock(return_value=_make_analysis()),
+        )
+        monkeypatch.setattr("src.substack.analyzer.analyze_note", AsyncMock(return_value=None))
+        result = await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
+        assert isinstance(result, AnalyzerResult)
+
+    @pytest.mark.anyio
+    async def test_counts_analyzed_posts_and_notes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_storage(
+            monkeypatch,
+            post_rows=[_make_post_row("p1"), _make_post_row("p2")],
+            note_rows=[_make_note_row("n1")],
+        )
+        monkeypatch.setattr(
+            "src.substack.analyzer.analyze_post",
+            AsyncMock(return_value=_make_analysis()),
+        )
+        monkeypatch.setattr(
+            "src.substack.analyzer.analyze_note",
+            AsyncMock(return_value=_make_analysis()),
+        )
+        result = await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
+        assert result.posts_analyzed == 2
+        assert result.notes_analyzed == 1
+        assert result.skipped == 0
+        assert result.errors == []
+
+    @pytest.mark.anyio
+    async def test_counts_skipped_on_per_item_failure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_storage(
+            monkeypatch,
+            post_rows=[_make_post_row("p1"), _make_post_row("p2")],
+        )
+        monkeypatch.setattr(
+            "src.substack.analyzer.analyze_post",
+            AsyncMock(side_effect=[RuntimeError("oops"), _make_analysis()]),
+        )
+        monkeypatch.setattr("src.substack.analyzer.analyze_note", AsyncMock(return_value=None))
+        result = await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
+        assert result.posts_analyzed == 1
+        assert result.skipped == 1
+        assert len(result.errors) == 1
+        assert "p1" in result.errors[0]
+
+    @pytest.mark.anyio
+    async def test_empty_run_returns_zero_counts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_storage(monkeypatch)
+        monkeypatch.setattr("src.substack.analyzer.analyze_post", AsyncMock(return_value=None))
+        monkeypatch.setattr("src.substack.analyzer.analyze_note", AsyncMock(return_value=None))
+        result = await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
+        assert result.posts_analyzed == 0
+        assert result.notes_analyzed == 0
+        assert result.skipped == 0
