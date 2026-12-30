@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from src.core.llm import default_llm_client
@@ -24,6 +25,14 @@ if TYPE_CHECKING:
 _log = logging.getLogger(__name__)
 
 _RELEVANCE_THRESHOLD = float(os.environ.get("RUMBO_RELEVANCE_THRESHOLD", "0.4"))
+
+
+@dataclass
+class AnalyzerResult:
+    posts_analyzed: int = 0
+    notes_analyzed: int = 0
+    skipped: int = 0
+    errors: list[str] = field(default_factory=list)
 
 # ── System prompt ──────────────────────────────────────────────────────────────
 
@@ -245,7 +254,7 @@ async def run_analyzer(
     voice_profile: VoiceProfile | None = None,
     *,
     llm_client: LLMClient | None = None,
-) -> None:
+) -> AnalyzerResult:
     """
     Process all unprocessed discovered posts and notes.
 
@@ -262,6 +271,7 @@ async def run_analyzer(
 
     vp: VoiceProfile = voice_profile or load_voice_profile()
     client: LLMClient = llm_client or default_llm_client()
+    result = AnalyzerResult()
 
     post_rows: list[dict[str, Any]] = storage.get_unprocessed_posts()
     for row in post_rows:
@@ -270,12 +280,15 @@ async def run_analyzer(
             analysis: PostAnalysis | None = await analyze_post(row, vp, llm_client=client)
             storage.upsert_seen_post_analysis(post_id, analysis.model_dump_json() if analysis else None)
             storage.mark_post_processed(post_id)
+            result.posts_analyzed += 1
         except QuotaExceededError:
             _log.error("run_analyzer: quota exceeded at post_id=%s — stopping", post_id)
             raise
         except Exception as exc:
             _log.error("run_analyzer: failed post_id=%s — %s", post_id, exc)
             storage.mark_post_processed(post_id)
+            result.skipped += 1
+            result.errors.append(f"post {post_id}: {exc}")
 
     note_rows: list[dict[str, Any]] = storage.get_unprocessed_notes()
     for row in note_rows:
@@ -284,9 +297,14 @@ async def run_analyzer(
             note_analysis: PostAnalysis | None = await analyze_note(row, vp, llm_client=client)
             storage.upsert_seen_note_analysis(note_id, note_analysis.model_dump_json() if note_analysis else None)
             storage.mark_note_processed(note_id)
+            result.notes_analyzed += 1
         except QuotaExceededError:
             _log.error("run_analyzer: quota exceeded at note_id=%s — stopping", note_id)
             raise
         except Exception as exc:
             _log.error("run_analyzer: failed note_id=%s — %s", note_id, exc)
             storage.mark_note_processed(note_id)
+            result.skipped += 1
+            result.errors.append(f"note {note_id}: {exc}")
+
+    return result
