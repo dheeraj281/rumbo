@@ -22,12 +22,16 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
 
 from src.core import storage
 from src.substack.pipeline import PipelineResult, run_pipeline
 
 _PLATFORMS = ["substack"]
+
+# Auth placeholder — replaced by session user_id once auth (09) ships.
+CURRENT_USER_ID: int = int(os.environ.get("RUMBO_USER_ID", "1"))
 
 _log = logging.getLogger(__name__)
 
@@ -88,7 +92,7 @@ def main() -> None:
 
     exit_code = 0
     for platform in platforms:
-        result = asyncio.run(run_pipeline(platform))
+        result = asyncio.run(run_pipeline(platform, user_id=CURRENT_USER_ID))
         _print_result(result)
         if result.status != "ok":
             exit_code = 1

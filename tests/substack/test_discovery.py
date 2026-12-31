@@ -381,32 +381,32 @@ def test_dedup_notes_excludes_seen_and_keeps_new() -> None:
 def mock_storage(monkeypatch: pytest.MonkeyPatch) -> None:
     """Patch all storage calls used by run_discovery to avoid DB setup."""
     monkeypatch.setattr(
-        "src.substack.discovery.storage.get_active_watchlist_entries", lambda: []
+        "src.substack.discovery.storage.get_active_watchlist_entries", lambda user_id: []
     )
     monkeypatch.setattr(
-        "src.substack.discovery.storage.get_active_keywords", lambda: []
+        "src.substack.discovery.storage.get_active_keywords", lambda user_id: []
     )
     monkeypatch.setattr(
-        "src.substack.discovery.storage.get_seen_post_ids", lambda ids: set()
+        "src.substack.discovery.storage.get_seen_post_ids", lambda ids, user_id: set()
     )
     monkeypatch.setattr(
-        "src.substack.discovery.storage.get_seen_note_ids", lambda ids: set()
+        "src.substack.discovery.storage.get_seen_note_ids", lambda ids, user_id: set()
     )
     monkeypatch.setattr(
         "src.substack.discovery.storage.save_discovered_posts",
-        lambda posts: len(posts),
+        lambda posts, user_id: len(posts),
     )
     monkeypatch.setattr(
         "src.substack.discovery.storage.save_discovered_notes",
-        lambda notes: len(notes),
+        lambda notes, user_id: len(notes),
     )
     monkeypatch.setattr(
         "src.substack.discovery.storage.mark_seen_posts",
-        lambda ids, **kw: None,
+        lambda ids, user_id, **kw: None,
     )
     monkeypatch.setattr(
         "src.substack.discovery.storage.mark_seen_notes",
-        lambda ids, **kw: None,
+        lambda ids, user_id, **kw: None,
     )
 
 
@@ -435,7 +435,7 @@ async def test_run_discovery_no_live_api_calls(
     mock_storage: None, mock_sources_empty: None
 ) -> None:
     """run_discovery completes with all sources mocked — no live API calls."""
-    result = await run_discovery()
+    result = await run_discovery(1)
     assert isinstance(result, DiscoveryResult)
     assert result.posts_saved == 0
     assert result.notes_saved == 0
@@ -456,7 +456,7 @@ async def test_run_discovery_returns_correct_counts(
     monkeypatch.setattr("src.substack.discovery.source_watchlist_publications", mock_pubs)
     monkeypatch.setattr("src.substack.discovery.source_keyword_notes", mock_kw_notes)
 
-    result = await run_discovery()
+    result = await run_discovery(1)
     assert result.posts_saved == 2
     assert result.notes_saved == 1
     assert result.sources_failed == []
@@ -477,7 +477,7 @@ async def test_run_discovery_cross_source_dedup(
     monkeypatch.setattr("src.substack.discovery.source_watchlist_publications", mock_pubs)
     monkeypatch.setattr("src.substack.discovery.source_watchlist_user_posts", mock_user_posts)
 
-    result = await run_discovery()
+    result = await run_discovery(1)
     assert result.posts_saved == 1
 
 
@@ -488,7 +488,7 @@ async def test_run_discovery_seen_post_not_saved(
     """Post whose post_id is already in seen_posts is not saved again."""
     monkeypatch.setattr(
         "src.substack.discovery.storage.get_seen_post_ids",
-        lambda ids: {"p_already_seen"},
+        lambda ids, user_id: {"p_already_seen"},
     )
 
     async def mock_pubs(entries: object) -> list[SubstackPost]:
@@ -496,7 +496,7 @@ async def test_run_discovery_seen_post_not_saved(
 
     monkeypatch.setattr("src.substack.discovery.source_watchlist_publications", mock_pubs)
 
-    result = await run_discovery()
+    result = await run_discovery(1)
     assert result.posts_saved == 0
 
 
@@ -507,7 +507,7 @@ async def test_run_discovery_seen_note_not_saved(
     """Note whose note_id is already in seen_notes is not saved again."""
     monkeypatch.setattr(
         "src.substack.discovery.storage.get_seen_note_ids",
-        lambda ids: {"n_already_seen"},
+        lambda ids, user_id: {"n_already_seen"},
     )
 
     async def mock_kw_notes(keywords: object) -> list[SubstackNote]:
@@ -515,7 +515,7 @@ async def test_run_discovery_seen_note_not_saved(
 
     monkeypatch.setattr("src.substack.discovery.source_keyword_notes", mock_kw_notes)
 
-    result = await run_discovery()
+    result = await run_discovery(1)
     assert result.notes_saved == 0
 
 
@@ -534,6 +534,6 @@ async def test_run_discovery_source_failure_isolated(
     monkeypatch.setattr("src.substack.discovery.source_watchlist_publications", mock_failing_pubs)
     monkeypatch.setattr("src.substack.discovery.source_watchlist_user_posts", mock_user_posts)
 
-    result = await run_discovery()
+    result = await run_discovery(1)
     assert "watchlist_publications" in result.sources_failed
     assert result.posts_saved == 1

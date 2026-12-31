@@ -35,7 +35,12 @@ class PipelineResult:
     run_at: str
 
 
-async def run_pipeline(platform: str = "substack") -> PipelineResult:
+async def run_pipeline(
+    platform: str = "substack",
+    user_id: int = 1,
+    watchlist_id: int | None = None,
+    keyword_list_id: int | None = None,
+) -> PipelineResult:
     """
     Run discovery → analyzer → generator for the given platform.
 
@@ -83,12 +88,17 @@ async def run_pipeline(platform: str = "substack") -> PipelineResult:
             skipped=result.skipped,
             status=result.status,
             errors=result.errors,
+            user_id=user_id,
         )
         return result
 
     # ── Step 1: Discovery ──────────────────────────────────────────────────────
     try:
-        disc = await run_discovery()
+        disc = await run_discovery(
+            user_id,
+            watchlist_id=watchlist_id,
+            keyword_list_id=keyword_list_id,
+        )
         posts_discovered = disc.posts_saved
         notes_discovered = disc.notes_saved
         sources_failed = list(disc.sources_failed)
@@ -100,7 +110,7 @@ async def run_pipeline(platform: str = "substack") -> PipelineResult:
 
     # ── Step 2: Analyzer ──────────────────────────────────────────────────────
     try:
-        ar = await run_analyzer()
+        ar = await run_analyzer(user_id=user_id)
         posts_analyzed = ar.posts_analyzed
         notes_analyzed = ar.notes_analyzed
         skipped += ar.skipped
@@ -113,7 +123,7 @@ async def run_pipeline(platform: str = "substack") -> PipelineResult:
 
     # ── Step 3: Generator ─────────────────────────────────────────────────────
     try:
-        gr = await run_generator(platform=platform)
+        gr = await run_generator(platform=platform, user_id=user_id)
         drafts_generated = gr.drafts_saved
         skipped += gr.skipped
         errors.extend(gr.errors)

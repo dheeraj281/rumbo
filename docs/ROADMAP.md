@@ -9,7 +9,8 @@
 | 05 | Generator | `src/substack/generator.py` + `src/core/generator.py` | ✅ done |
 | 06 | Pipeline | `src/substack/pipeline.py` + `pipeline.py` master runner | ✅ done |
 | 07 | Dashboard | `delivery/dashboard.py` — FastAPI draft review UI | ✅ done |
-| 08 | Scheduler | `scheduler.py` — APScheduler 1-2x/day | ⚪ todo |
+| 08 | Scheduler | `scheduler.py` — APScheduler 1-2x/day | 🔵 in progress |
+| 09 | Auth | `delivery/auth.py` — registration, login, session management | 🔵 in progress |
 
 ---
 
