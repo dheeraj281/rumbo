@@ -254,18 +254,30 @@ def _feed_note_dict(item: CategoryFeedItem, source_name: str) -> dict[str, Any]:
 
 # ── Orchestrator ───────────────────────────────────────────────────────────────
 
-async def run_discovery() -> DiscoveryResult:
+async def run_discovery(
+    user_id: int,
+    watchlist_id: int | None = None,
+    keyword_list_id: int | None = None,
+) -> DiscoveryResult:
     """Run the full discovery pipeline and return a summary.
 
     Each source is isolated — a failure in one does not abort the others.
     Cross-source deduplication is done in-memory before saving.
+    When watchlist_id/keyword_list_id are given, only those lists are used.
     """
     sources_failed: list[str] = []
     all_post_dicts: dict[str, dict[str, Any]] = {}
     all_note_dicts: dict[str, dict[str, Any]] = {}
 
-    entries = storage.get_active_watchlist_entries()
-    keywords = storage.get_active_keywords()
+    if watchlist_id is not None:
+        entries = storage.get_active_watchlist_entries_by_list(watchlist_id, user_id)
+    else:
+        entries = storage.get_active_watchlist_entries(user_id)
+
+    if keyword_list_id is not None:
+        keywords = storage.get_active_keywords_by_list(keyword_list_id, user_id)
+    else:
+        keywords = storage.get_active_keywords(user_id)
     slugs = [c["slug"] for c in load_categories()]
 
     # --- watchlist_publications ---
@@ -329,17 +341,17 @@ async def run_discovery() -> DiscoveryResult:
         sources_failed.append("keyword_notes")
 
     # Dedup against seen tables
-    seen_post_ids = storage.get_seen_post_ids(list(all_post_dicts.keys()))
-    seen_note_ids = storage.get_seen_note_ids(list(all_note_dicts.keys()))
+    seen_post_ids = storage.get_seen_post_ids(list(all_post_dicts.keys()), user_id)
+    seen_note_ids = storage.get_seen_note_ids(list(all_note_dicts.keys()), user_id)
 
     new_posts = {pid: d for pid, d in all_post_dicts.items() if pid not in seen_post_ids}
     new_notes = {nid: d for nid, d in all_note_dicts.items() if nid not in seen_note_ids}
 
-    posts_saved = storage.save_discovered_posts(list(new_posts.values()))
-    notes_saved = storage.save_discovered_notes(list(new_notes.values()))
+    posts_saved = storage.save_discovered_posts(list(new_posts.values()), user_id)
+    notes_saved = storage.save_discovered_notes(list(new_notes.values()), user_id)
 
-    storage.mark_seen_posts(list(new_posts.keys()))
-    storage.mark_seen_notes(list(new_notes.keys()))
+    storage.mark_seen_posts(list(new_posts.keys()), user_id)
+    storage.mark_seen_notes(list(new_notes.keys()), user_id)
 
     return DiscoveryResult(
         posts_saved=posts_saved,

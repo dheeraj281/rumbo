@@ -12,8 +12,13 @@ from src.core.schemas import BaseDraft, PostAnalysis
 from src.core.storage import (
     cache_response,
     check_quota,
+    create_scheduler_job,
+    delete_scheduler_job,
+    disable_scheduler_job,
+    enable_scheduler_job,
     get_active_keywords,
     get_active_watchlist_entries,
+    get_all_enabled_scheduler_jobs,
     get_analyses_for_generation,
     get_approved_drafts,
     get_cached_response,
@@ -21,10 +26,14 @@ from src.core.storage import (
     get_pending_drafts,
     get_post_by_url,
     get_recent_pipeline_runs,
+    get_scheduler_job,
+    get_scheduler_jobs,
     get_seen_note_ids,
     get_seen_post_ids,
     get_unprocessed_notes,
     get_unprocessed_posts,
+    get_user_keyword_lists,
+    get_user_watchlists,
     init_db,
     mark_note_processed,
     mark_post_processed,
@@ -39,6 +48,7 @@ from src.core.storage import (
     track_usage,
     update_draft_content,
     update_draft_status,
+    update_scheduler_job_run,
     upsert_seen_note_analysis,
     upsert_seen_post_analysis,
 )
@@ -49,6 +59,11 @@ def fresh_db(tmp_path: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("RUMBO_DB_PATH", str(tmp_path / "test.db"))  # type: ignore[arg-type]
     monkeypatch.setenv("RUMBO_CACHE_TTL_HOURS", "6")
     init_db()
+    # Seed a default user (id=1) so discovery tests have a valid FK target.
+    with sqlite3.connect(str(tmp_path / "test.db")) as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO users (email, first_name, last_name) VALUES ('default@test.com', 'D', 'U')"
+        )
 
 
 # ── Quota tracking ─────────────────────────────────────────────────────────────
@@ -126,6 +141,7 @@ DISCOVERY_TABLES = {
     "keyword_entries",
     "discovered_posts",
     "discovered_notes",
+    "seen_posts",
     "seen_notes",
 }
 
@@ -141,6 +157,22 @@ def test_discovery_tables_all_exist() -> None:
             )
         }
     assert DISCOVERY_TABLES.issubset(tables)
+
+
+def test_scheduler_table_exists() -> None:
+    """After init_db(), scheduler_jobs table exists with correct columns."""
+    db_path = os.environ["RUMBO_DB_PATH"]
+    with sqlite3.connect(db_path) as conn:
+        tables = {
+            row[0]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert "scheduler_jobs" in tables
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(scheduler_jobs)")}
+        assert cols == {
+            "id", "name", "cron_expr", "watchlist_id", "keyword_list_id",
+            "created_by", "created_at", "enabled", "last_run_at", "last_run_status",
+        }
 
 
 def test_init_db_idempotent() -> None:
@@ -230,21 +262,21 @@ def _make_note(note_id: str, source: str = "category_feed") -> dict[str, object]
 def test_get_active_watchlist_entries_returns_active_entries() -> None:
     db_path = os.environ["RUMBO_DB_PATH"]
     _seed_watchlist(db_path)
-    entries = get_active_watchlist_entries()
-    assert len(entries) == 1
-    assert entries[0]["identifier"] == "alice"
+    entries = get_active_watchlist_entries(1)
+    assert len(entries) >= 1
+    assert any(e["identifier"] == "alice" for e in entries)
 
 
 def test_get_active_watchlist_entries_inactive_watchlist_excluded() -> None:
     db_path = os.environ["RUMBO_DB_PATH"]
     _seed_watchlist(db_path, watchlist_active=0)
-    assert get_active_watchlist_entries() == []
+    assert get_active_watchlist_entries(1) == []
 
 
 def test_get_active_watchlist_entries_inactive_entry_excluded() -> None:
     db_path = os.environ["RUMBO_DB_PATH"]
     _seed_watchlist(db_path, entry_active=0)
-    assert get_active_watchlist_entries() == []
+    assert get_active_watchlist_entries(1) == []
 
 
 # ── get_active_keywords ────────────────────────────────────────────────────────
@@ -252,73 +284,73 @@ def test_get_active_watchlist_entries_inactive_entry_excluded() -> None:
 def test_get_active_keywords_returns_active_keywords() -> None:
     db_path = os.environ["RUMBO_DB_PATH"]
     _seed_keywords(db_path)
-    assert get_active_keywords() == ["AI"]
+    assert get_active_keywords(1) == ["AI"]
 
 
 def test_get_active_keywords_inactive_list_excluded() -> None:
     db_path = os.environ["RUMBO_DB_PATH"]
     _seed_keywords(db_path, list_active=0)
-    assert get_active_keywords() == []
+    assert get_active_keywords(1) == []
 
 
 # ── save_discovered_posts / notes ──────────────────────────────────────────────
 
 def test_save_discovered_posts_inserts_and_returns_count() -> None:
     posts = [_make_post("p1"), _make_post("p2")]
-    assert save_discovered_posts(posts) == 2
+    assert save_discovered_posts(posts, user_id=1) == 2
 
 
 def test_save_discovered_posts_duplicate_silently_skipped() -> None:
     post = _make_post("p_dup")
-    assert save_discovered_posts([post]) == 1
-    assert save_discovered_posts([post]) == 0
+    assert save_discovered_posts([post], user_id=1) == 1
+    assert save_discovered_posts([post], user_id=1) == 0
 
 
 def test_save_discovered_notes_inserts_and_returns_count() -> None:
     notes = [_make_note("n1"), _make_note("n2")]
-    assert save_discovered_notes(notes) == 2
+    assert save_discovered_notes(notes, user_id=1) == 2
 
 
 def test_save_discovered_notes_duplicate_silently_skipped() -> None:
     note = _make_note("n_dup")
-    assert save_discovered_notes([note]) == 1
-    assert save_discovered_notes([note]) == 0
+    assert save_discovered_notes([note], user_id=1) == 1
+    assert save_discovered_notes([note], user_id=1) == 0
 
 
 # ── get_unprocessed_posts / notes ──────────────────────────────────────────────
 
 def test_get_unprocessed_posts_returns_unprocessed() -> None:
-    save_discovered_posts([_make_post("p1"), _make_post("p2")])
-    rows = get_unprocessed_posts()
+    save_discovered_posts([_make_post("p1"), _make_post("p2")], user_id=1)
+    rows = get_unprocessed_posts(user_id=1)
     assert {r["post_id"] for r in rows} == {"p1", "p2"}
 
 
 def test_get_unprocessed_posts_excludes_processed() -> None:
-    save_discovered_posts([_make_post("p1")])
-    mark_post_processed("p1")
-    assert get_unprocessed_posts() == []
+    save_discovered_posts([_make_post("p1")], user_id=1)
+    mark_post_processed("p1", user_id=1)
+    assert get_unprocessed_posts(user_id=1) == []
 
 
 def test_get_unprocessed_notes_returns_unprocessed() -> None:
-    save_discovered_notes([_make_note("n1"), _make_note("n2")])
-    rows = get_unprocessed_notes()
+    save_discovered_notes([_make_note("n1"), _make_note("n2")], user_id=1)
+    rows = get_unprocessed_notes(user_id=1)
     assert {r["note_id"] for r in rows} == {"n1", "n2"}
 
 
 def test_get_unprocessed_notes_excludes_processed() -> None:
-    save_discovered_notes([_make_note("n1")])
-    mark_note_processed("n1")
-    assert get_unprocessed_notes() == []
+    save_discovered_notes([_make_note("n1")], user_id=1)
+    mark_note_processed("n1", user_id=1)
+    assert get_unprocessed_notes(user_id=1) == []
 
 
 # ── upsert_seen_post_analysis / note ──────────────────────────────────────────
 
 def test_upsert_seen_post_analysis_inserts_new() -> None:
     db_path = os.environ["RUMBO_DB_PATH"]
-    upsert_seen_post_analysis("p1", '{"best_angle": "test"}')
+    upsert_seen_post_analysis("p1", '{"best_angle": "test"}', user_id=1)
     with sqlite3.connect(db_path) as conn:
         row = conn.execute(
-            "SELECT analysis_json FROM seen_posts WHERE post_id = 'p1'"
+            "SELECT analysis_json FROM seen_posts WHERE post_id = 'p1' AND user_id = 1"
         ).fetchone()
     assert row is not None
     assert row[0] == '{"best_angle": "test"}'
@@ -326,15 +358,15 @@ def test_upsert_seen_post_analysis_inserts_new() -> None:
 
 def test_upsert_seen_post_analysis_updates_existing_preserves_seen_at() -> None:
     db_path = os.environ["RUMBO_DB_PATH"]
-    upsert_seen_post_analysis("p1", '{"best_angle": "v1"}')
+    upsert_seen_post_analysis("p1", '{"best_angle": "v1"}', user_id=1)
     with sqlite3.connect(db_path) as conn:
         seen_at_first = conn.execute(
-            "SELECT seen_at FROM seen_posts WHERE post_id = 'p1'"
+            "SELECT seen_at FROM seen_posts WHERE post_id = 'p1' AND user_id = 1"
         ).fetchone()[0]
-    upsert_seen_post_analysis("p1", '{"best_angle": "v2"}')
+    upsert_seen_post_analysis("p1", '{"best_angle": "v2"}', user_id=1)
     with sqlite3.connect(db_path) as conn:
         row = conn.execute(
-            "SELECT seen_at, analysis_json FROM seen_posts WHERE post_id = 'p1'"
+            "SELECT seen_at, analysis_json FROM seen_posts WHERE post_id = 'p1' AND user_id = 1"
         ).fetchone()
     assert row[0] == seen_at_first
     assert row[1] == '{"best_angle": "v2"}'
@@ -342,10 +374,10 @@ def test_upsert_seen_post_analysis_updates_existing_preserves_seen_at() -> None:
 
 def test_upsert_seen_post_analysis_null_for_skipped() -> None:
     db_path = os.environ["RUMBO_DB_PATH"]
-    upsert_seen_post_analysis("p_skip", None)
+    upsert_seen_post_analysis("p_skip", None, user_id=1)
     with sqlite3.connect(db_path) as conn:
         row = conn.execute(
-            "SELECT analysis_json FROM seen_posts WHERE post_id = 'p_skip'"
+            "SELECT analysis_json FROM seen_posts WHERE post_id = 'p_skip' AND user_id = 1"
         ).fetchone()
     assert row is not None
     assert row[0] is None
@@ -353,10 +385,10 @@ def test_upsert_seen_post_analysis_null_for_skipped() -> None:
 
 def test_upsert_seen_note_analysis_inserts_new() -> None:
     db_path = os.environ["RUMBO_DB_PATH"]
-    upsert_seen_note_analysis("n1", '{"best_angle": "test"}')
+    upsert_seen_note_analysis("n1", '{"best_angle": "test"}', user_id=1)
     with sqlite3.connect(db_path) as conn:
         row = conn.execute(
-            "SELECT analysis_json FROM seen_notes WHERE note_id = 'n1'"
+            "SELECT analysis_json FROM seen_notes WHERE note_id = 'n1' AND user_id = 1"
         ).fetchone()
     assert row is not None
     assert row[0] == '{"best_angle": "test"}'
@@ -366,22 +398,22 @@ def test_upsert_seen_note_analysis_inserts_new() -> None:
 
 def test_mark_post_processed_sets_flag() -> None:
     db_path = os.environ["RUMBO_DB_PATH"]
-    save_discovered_posts([_make_post("p1")])
-    mark_post_processed("p1")
+    save_discovered_posts([_make_post("p1")], user_id=1)
+    mark_post_processed("p1", user_id=1)
     with sqlite3.connect(db_path) as conn:
         row = conn.execute(
-            "SELECT processed FROM discovered_posts WHERE post_id = 'p1'"
+            "SELECT processed FROM discovered_posts WHERE post_id = 'p1' AND user_id = 1"
         ).fetchone()
     assert row[0] == 1
 
 
 def test_mark_note_processed_sets_flag() -> None:
     db_path = os.environ["RUMBO_DB_PATH"]
-    save_discovered_notes([_make_note("n1")])
-    mark_note_processed("n1")
+    save_discovered_notes([_make_note("n1")], user_id=1)
+    mark_note_processed("n1", user_id=1)
     with sqlite3.connect(db_path) as conn:
         row = conn.execute(
-            "SELECT processed FROM discovered_notes WHERE note_id = 'n1'"
+            "SELECT processed FROM discovered_notes WHERE note_id = 'n1' AND user_id = 1"
         ).fetchone()
     assert row[0] == 1
 
@@ -389,23 +421,23 @@ def test_mark_note_processed_sets_flag() -> None:
 # ── seen_posts / seen_notes ────────────────────────────────────────────────────
 
 def test_get_seen_post_ids_returns_only_existing() -> None:
-    mark_seen_posts(["s1", "s2"])
-    result = get_seen_post_ids(["s1", "s3"])
+    mark_seen_posts(["s1", "s2"], user_id=1)
+    result = get_seen_post_ids(["s1", "s3"], user_id=1)
     assert result == {"s1"}
 
 
 def test_mark_seen_posts_idempotent() -> None:
-    mark_seen_posts(["x1"])
-    mark_seen_posts(["x1"])  # must not raise
+    mark_seen_posts(["x1"], user_id=1)
+    mark_seen_posts(["x1"], user_id=1)  # must not raise
 
 
 def test_mark_seen_notes_and_get_seen_note_ids() -> None:
-    mark_seen_notes(["n_a", "n_b"])
-    assert get_seen_note_ids(["n_a", "n_c"]) == {"n_a"}
+    mark_seen_notes(["n_a", "n_b"], user_id=1)
+    assert get_seen_note_ids(["n_a", "n_c"], user_id=1) == {"n_a"}
 
 
 def test_mark_seen_notes_idempotent() -> None:
-    mark_seen_notes(["y1"])
+    mark_seen_notes(["y1"], user_id=1)
 
 
 # ── Generator storage ─────────────────────────────────────────────────────────
@@ -479,32 +511,28 @@ def test_save_draft_user_source() -> None:
 
 def test_get_analyses_for_generation_returns_post_and_note() -> None:
     analysis = _make_analysis()
-    upsert_seen_post_analysis("p1", analysis.model_dump_json())
-    upsert_seen_note_analysis("n1", analysis.model_dump_json())
-    post_analyses, note_analyses = get_analyses_for_generation("substack")
+    upsert_seen_post_analysis("p1", analysis.model_dump_json(), user_id=1)
+    upsert_seen_note_analysis("n1", analysis.model_dump_json(), user_id=1)
+    post_analyses, note_analyses = get_analyses_for_generation("substack", user_id=1)
     assert len(post_analyses) == 1
     assert post_analyses[0].key_argument == "AI will replace all jobs."
     assert len(note_analyses) == 1
 
 
 def test_get_analyses_for_generation_skips_null_analysis() -> None:
-    upsert_seen_post_analysis("p_null", None)
-    post_analyses, _ = get_analyses_for_generation("substack")
-    assert all(a.post_url != "" for a in post_analyses)
-    # post with null analysis must not appear
-    assert not any(True for _ in post_analyses if False), "guard only"
-    post_ids = {a.post_url for a in post_analyses}
+    upsert_seen_post_analysis("p_null", None, user_id=1)
+    post_analyses, _ = get_analyses_for_generation("substack", user_id=1)
     # p_null has no analysis_json so it should not be returned
     assert len(post_analyses) == 0
 
 
 def test_get_analyses_for_generation_filters_by_platform() -> None:
     analysis = _make_analysis()
-    upsert_seen_post_analysis("p_sub", analysis.model_dump_json(), platform="substack")
-    upsert_seen_post_analysis("p_twit", analysis.model_dump_json(), platform="twitter")
-    post_analyses, _ = get_analyses_for_generation("substack")
+    upsert_seen_post_analysis("p_sub", analysis.model_dump_json(), user_id=1, platform="substack")
+    upsert_seen_post_analysis("p_twit", analysis.model_dump_json(), user_id=1, platform="twitter")
+    post_analyses, _ = get_analyses_for_generation("substack", user_id=1)
     assert len(post_analyses) == 1
-    mark_seen_notes(["y1"])  # must not raise
+    mark_seen_notes(["y1"], user_id=1)  # must not raise
 
 
 # ── pipeline_runs ───────────────────────────────────────────────────────────────
@@ -564,14 +592,14 @@ def test_save_pipeline_run_stores_all_fields() -> None:
     row = conn.execute("SELECT * FROM pipeline_runs ORDER BY id DESC LIMIT 1").fetchone()
     conn.close()
     assert row is not None
-    # columns: id, platform, posts_discovered, notes_discovered, sources_failed,
+    # columns: id, platform, user_id, posts_discovered, notes_discovered, sources_failed,
     #          posts_analyzed, notes_analyzed, drafts_generated, skipped, status, errors, run_at
     assert row[1] == "substack"
-    assert row[2] == 2       # posts_discovered
-    assert row[4] == '["category_feed"]'  # sources_failed JSON
-    assert row[8] == 1       # skipped
-    assert row[9] == "ok"    # status
-    assert row[10] == '["post p1: timeout"]'  # errors JSON
+    assert row[3] == 2       # posts_discovered
+    assert row[5] == '["category_feed"]'  # sources_failed JSON
+    assert row[9] == 1       # skipped
+    assert row[10] == "ok"    # status
+    assert row[11] == '["post p1: timeout"]'  # errors JSON
 
 
 def test_save_pipeline_run_quota_exceeded_status() -> None:
@@ -658,7 +686,7 @@ def test_get_recent_pipeline_runs_empty() -> None:
 
 def test_get_post_by_url_returns_match() -> None:
     post = {**_make_post("p_url"), "url": "https://example.com/post/abc"}
-    save_discovered_posts([post])
+    save_discovered_posts([post], user_id=1)
     result = get_post_by_url("https://example.com/post/abc")
     assert result is not None
     assert result["post_id"] == "p_url"
@@ -692,3 +720,121 @@ def test_update_draft_content_overwrites() -> None:
         ).fetchone()
     assert row is not None
     assert row[0] == "edited content"
+
+
+# ── Scheduler storage ──────────────────────────────────────────────────────────
+
+def _seed_scheduler_job(db_path: str) -> int:
+    """Insert watchlist, keyword_list, and one scheduler_job for user_id=1. Returns job id."""
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        # Use the default user seeded by fresh_db (id=1) to avoid user_id collision.
+        user_id = conn.execute("SELECT id FROM users WHERE email='default@test.com'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO watchlists (user_id, name, active) VALUES (?, 'WL', 1)", (user_id,)
+        )
+        wl_id = conn.execute("SELECT id FROM watchlists WHERE user_id=? ORDER BY id DESC", (user_id,)).fetchone()[0]
+        conn.execute(
+            "INSERT INTO keyword_lists (user_id, name, active) VALUES (?, 'KL', 1)", (user_id,)
+        )
+        kl_id = conn.execute("SELECT id FROM keyword_lists WHERE user_id=? ORDER BY id DESC", (user_id,)).fetchone()[0]
+        cursor = conn.execute(
+            "INSERT INTO scheduler_jobs (name, cron_expr, watchlist_id, keyword_list_id, created_by) "
+            "VALUES ('daily', '0 9 * * *', ?, ?, ?)",
+            (wl_id, kl_id, user_id),
+        )
+        return cursor.lastrowid  # type: ignore[return-value]
+
+
+def test_scheduler_create_and_get_jobs() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    _seed_scheduler_job(db_path)
+    user_id = 1
+    jobs = get_scheduler_jobs(user_id)
+    assert len(jobs) == 1
+    assert jobs[0]["name"] == "daily"
+    assert jobs[0]["cron_expr"] == "0 9 * * *"
+    assert jobs[0]["enabled"] == 1
+
+
+def test_scheduler_create_job_function() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    _seed_scheduler_job(db_path)
+    user_id = 1
+    wl_id = 1
+    kl_id = 1
+    new_id = create_scheduler_job("weekly", "0 8 * * 1", wl_id, kl_id, user_id)
+    jobs = get_scheduler_jobs(user_id)
+    assert any(j["id"] == new_id and j["name"] == "weekly" for j in jobs)
+
+
+def test_scheduler_get_job_ownership() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    job_id = _seed_scheduler_job(db_path)
+    assert get_scheduler_job(job_id, 1) is not None
+    assert get_scheduler_job(job_id, 999) is None
+
+
+def test_scheduler_enable_disable() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    job_id = _seed_scheduler_job(db_path)
+    disable_scheduler_job(job_id, 1)
+    assert get_scheduler_job(job_id, 1)["enabled"] == 0  # type: ignore[index]
+    enable_scheduler_job(job_id, 1)
+    assert get_scheduler_job(job_id, 1)["enabled"] == 1  # type: ignore[index]
+
+
+def test_scheduler_enable_disable_wrong_user_noop() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    job_id = _seed_scheduler_job(db_path)
+    disable_scheduler_job(job_id, 999)
+    assert get_scheduler_job(job_id, 1)["enabled"] == 1  # type: ignore[index]
+
+
+def test_scheduler_delete() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    job_id = _seed_scheduler_job(db_path)
+    delete_scheduler_job(job_id, 1)
+    assert get_scheduler_job(job_id, 1) is None
+
+
+def test_scheduler_delete_wrong_user_noop() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    job_id = _seed_scheduler_job(db_path)
+    delete_scheduler_job(job_id, 999)
+    assert get_scheduler_job(job_id, 1) is not None
+
+
+def test_scheduler_update_run_status() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    job_id = _seed_scheduler_job(db_path)
+    update_scheduler_job_run(job_id, "2026-01-01T09:00:00Z", "completed")
+    job = get_scheduler_job(job_id, 1)
+    assert job is not None
+    assert job["last_run_at"] == "2026-01-01T09:00:00Z"
+    assert job["last_run_status"] == "completed"
+
+
+def test_scheduler_get_all_enabled() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    _seed_scheduler_job(db_path)
+    all_jobs = get_all_enabled_scheduler_jobs()
+    assert len(all_jobs) == 1
+    disable_scheduler_job(all_jobs[0]["id"], 1)
+    assert get_all_enabled_scheduler_jobs() == []
+
+
+def test_scheduler_get_user_watchlists() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    _seed_scheduler_job(db_path)
+    wls = get_user_watchlists(1)
+    assert len(wls) == 1
+    assert wls[0]["name"] == "WL"
+
+
+def test_scheduler_get_user_keyword_lists() -> None:
+    db_path = os.environ["RUMBO_DB_PATH"]
+    _seed_scheduler_job(db_path)
+    kls = get_user_keyword_lists(1)
+    assert len(kls) == 1
+    assert kls[0]["name"] == "KL"

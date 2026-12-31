@@ -26,6 +26,10 @@ def fresh_db(tmp_path: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("RUMBO_DB_PATH", str(tmp_path / "test.db"))  # type: ignore[arg-type]
     monkeypatch.setenv("RUMBO_VOICE_PROFILE_PATH", str(tmp_path / "voice_profile.json"))
     init_db()
+    with sqlite3.connect(str(tmp_path / "test.db")) as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO users (email, first_name, last_name) VALUES ('default@test.com', 'D', 'U')"
+        )
 
 
 def _make_voice(avoid_phrases: list[str] | None = None) -> VoiceProfile:
@@ -285,7 +289,7 @@ async def test_generate_from_draft_no_angle_used() -> None:
 @pytest.mark.anyio
 async def test_run_generator_saves_drafts(monkeypatch: pytest.MonkeyPatch, tmp_path: pytest.TempPathFactory) -> None:
     analysis = _make_analysis(uncovered_angles=["cost assumption"])
-    upsert_seen_post_analysis("p1", analysis.model_dump_json())
+    upsert_seen_post_analysis("p1", analysis.model_dump_json(), user_id=1)
 
     voice = _make_voice()
 
@@ -331,7 +335,7 @@ async def test_generate_comment_raises_on_bad_llm_json() -> None:
 @pytest.mark.anyio
 async def test_run_generator_processes_note_analyses(monkeypatch: pytest.MonkeyPatch) -> None:
     analysis = _make_analysis(uncovered_angles=["policy gap"])
-    upsert_seen_note_analysis("n1", analysis.model_dump_json())
+    upsert_seen_note_analysis("n1", analysis.model_dump_json(), user_id=1)
 
     voice = _make_voice()
 

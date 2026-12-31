@@ -520,12 +520,12 @@ class TestRunAnalyzer:
             AsyncMock(return_value=_make_analysis()),
         )
         monkeypatch.setattr("src.substack.analyzer.analyze_note", AsyncMock(return_value=None))
-        await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
+        await run_analyzer(_make_voice_profile(), user_id=1, llm_client=_MockLLMClient(_valid_llm_response()))
         mocks["upsert_seen_post_analysis"].assert_called_once()
         call_args = mocks["upsert_seen_post_analysis"].call_args
         assert call_args[0][0] == "p1"
         assert call_args[0][1] is not None   # analysis JSON stored
-        mocks["mark_post_processed"].assert_called_once_with("p1")
+        mocks["mark_post_processed"].assert_called_once_with("p1", 1)
 
     @pytest.mark.anyio
     async def test_stores_null_for_skipped_post(
@@ -537,7 +537,7 @@ class TestRunAnalyzer:
             AsyncMock(return_value=None),  # skipped (paywalled / API error)
         )
         monkeypatch.setattr("src.substack.analyzer.analyze_note", AsyncMock(return_value=None))
-        await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
+        await run_analyzer(_make_voice_profile(), user_id=1, llm_client=_MockLLMClient(_valid_llm_response()))
         call_args = mocks["upsert_seen_post_analysis"].call_args
         assert call_args[0][1] is None
 
@@ -554,7 +554,7 @@ class TestRunAnalyzer:
             AsyncMock(side_effect=[RuntimeError("oops"), _make_analysis()]),
         )
         monkeypatch.setattr("src.substack.analyzer.analyze_note", AsyncMock(return_value=None))
-        await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
+        await run_analyzer(_make_voice_profile(), user_id=1, llm_client=_MockLLMClient(_valid_llm_response()))
         assert mocks["mark_post_processed"].call_count == 2
         assert mocks["upsert_seen_post_analysis"].call_count == 1  # only p2 got analysis
 
@@ -573,7 +573,7 @@ class TestRunAnalyzer:
         )
         monkeypatch.setattr("src.substack.analyzer.analyze_note", AsyncMock(return_value=None))
         with pytest.raises(QuotaExceededError):
-            await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
+            await run_analyzer(_make_voice_profile(), user_id=1, llm_client=_MockLLMClient(_valid_llm_response()))
 
     @pytest.mark.anyio
     async def test_processes_note_and_marks_done(
@@ -585,9 +585,9 @@ class TestRunAnalyzer:
             "src.substack.analyzer.analyze_note",
             AsyncMock(return_value=_make_analysis()),
         )
-        await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
+        await run_analyzer(_make_voice_profile(), user_id=1, llm_client=_MockLLMClient(_valid_llm_response()))
         mocks["upsert_seen_note_analysis"].assert_called_once()
-        mocks["mark_note_processed"].assert_called_once_with("n1")
+        mocks["mark_note_processed"].assert_called_once_with("n1", 1)
 
 
 # ── AnalyzerResult ─────────────────────────────────────────────────────────────
@@ -603,7 +603,7 @@ class TestAnalyzerResult:
             AsyncMock(return_value=_make_analysis()),
         )
         monkeypatch.setattr("src.substack.analyzer.analyze_note", AsyncMock(return_value=None))
-        result = await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
+        result = await run_analyzer(_make_voice_profile(), user_id=1, llm_client=_MockLLMClient(_valid_llm_response()))
         assert isinstance(result, AnalyzerResult)
 
     @pytest.mark.anyio
@@ -623,7 +623,7 @@ class TestAnalyzerResult:
             "src.substack.analyzer.analyze_note",
             AsyncMock(return_value=_make_analysis()),
         )
-        result = await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
+        result = await run_analyzer(_make_voice_profile(), user_id=1, llm_client=_MockLLMClient(_valid_llm_response()))
         assert result.posts_analyzed == 2
         assert result.notes_analyzed == 1
         assert result.skipped == 0
@@ -642,7 +642,7 @@ class TestAnalyzerResult:
             AsyncMock(side_effect=[RuntimeError("oops"), _make_analysis()]),
         )
         monkeypatch.setattr("src.substack.analyzer.analyze_note", AsyncMock(return_value=None))
-        result = await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
+        result = await run_analyzer(_make_voice_profile(), user_id=1, llm_client=_MockLLMClient(_valid_llm_response()))
         assert result.posts_analyzed == 1
         assert result.skipped == 1
         assert len(result.errors) == 1
@@ -655,7 +655,7 @@ class TestAnalyzerResult:
         _patch_storage(monkeypatch)
         monkeypatch.setattr("src.substack.analyzer.analyze_post", AsyncMock(return_value=None))
         monkeypatch.setattr("src.substack.analyzer.analyze_note", AsyncMock(return_value=None))
-        result = await run_analyzer(_make_voice_profile(), llm_client=_MockLLMClient(_valid_llm_response()))
+        result = await run_analyzer(_make_voice_profile(), user_id=1, llm_client=_MockLLMClient(_valid_llm_response()))
         assert result.posts_analyzed == 0
         assert result.notes_analyzed == 0
         assert result.skipped == 0

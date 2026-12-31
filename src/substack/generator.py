@@ -286,7 +286,7 @@ class GeneratorResult:
     errors:       list[str] = field(default_factory=list)
 
 
-async def run_generator(platform: str = "substack") -> GeneratorResult:
+async def run_generator(platform: str = "substack", user_id: int | None = None) -> GeneratorResult:
     """
     Full generation run for a platform:
       1. generate_comment() per post analysis
@@ -301,7 +301,7 @@ async def run_generator(platform: str = "substack") -> GeneratorResult:
     llm   = default_llm_client()
     gen   = SubstackGenerator(voice, llm)
 
-    post_analyses, note_analyses = storage.get_analyses_for_generation(platform)
+    post_analyses, note_analyses = storage.get_analyses_for_generation(platform, user_id=user_id)
 
     drafts: list[BaseDraft] = []
     skipped: int = 0
@@ -338,7 +338,7 @@ async def run_generator(platform: str = "substack") -> GeneratorResult:
             _log.error("generator: generate_content failed — %s", exc)
 
     for draft in drafts:
-        storage.save_draft(draft)
+        storage.save_draft(draft, user_id=user_id)
 
     _log.info("generator: saved %d drafts for platform=%s", len(drafts), platform)
     return GeneratorResult(platform=platform, drafts_saved=len(drafts), skipped=skipped, errors=errors)

@@ -213,4 +213,4 @@ class TestRunPipeline:
         ):
             await run_pipeline(platform="substack")
 
-        mock_gen.assert_called_once_with(platform="substack")
+        mock_gen.assert_called_once_with(platform="substack", user_id=1)

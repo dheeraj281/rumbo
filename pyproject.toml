@@ -18,9 +18,15 @@ dependencies = [
     "jinja2>=3.1",
     "uvicorn[standard]>=0.34",
     # Scheduler
-    "apscheduler>=3.11",
+    "apscheduler>=3.10",
     "pyyaml>=6.0.5",
     "python-multipart>=0.0.37",
+    # Auth
+    "passlib[bcrypt]>=1.7",
+    "python-jose[cryptography]>=3.3",
+    "slowapi>=0.1.9",
+    "email-validator>=2.0",
+    "itsdangerous>=2.1",
 ]
 
 [dependency-groups]

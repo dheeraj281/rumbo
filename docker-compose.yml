@@ -1,0 +1,23 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    # Load secrets from .env (never committed); override a few for the container environment
+    env_file:
+      - .env
+    environment:
+      RUMBO_DB_PATH: /app/data/rumbo.db
+      RUMBO_VOICE_PROFILE_PATH: /app/data/voice_profile.json
+      # HTTP in local dev — no TLS, so cookies don't need Secure flag
+      RUMBO_COOKIE_SECURE: "false"
+    volumes:
+      # Source code — uvicorn --reload picks up every save automatically
+      - ./src:/app/src
+      - ./delivery:/app/delivery
+      - ./config:/app/config
+      - ./pipeline.py:/app/pipeline.py
+      - ./scheduler.py:/app/scheduler.py
+      # Persistent data — SQLite DB and voice profile survive container restarts
+      - ./data:/app/data
+    restart: unless-stopped
