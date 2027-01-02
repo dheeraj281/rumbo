@@ -1,7 +1,6 @@
-"""Tests for delivery/dashboard.py — schedule routes."""
+"""Tests for delivery/api.py — schedule, watchlist, keyword-list, and draft routes."""
 from __future__ import annotations
 
-import os
 import sqlite3
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -9,7 +8,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 from starlette.testclient import TestClient
 
-from delivery.csrf import generate_csrf_token
 from src.core.storage import init_db
 
 
@@ -20,14 +18,13 @@ def client(tmp_path: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("RUMBO_DB_PATH", db_path)
     monkeypatch.setenv("RUMBO_COOKIE_SECURE", "false")
 
-    # Prevent APScheduler from actually starting during lifespan.
     mock_sched = MagicMock()
     mock_sched.running = False
 
-    with patch("delivery.dashboard._scheduler", mock_sched):
-        with patch("delivery.dashboard.storage.init_db", side_effect=lambda: init_db()):
+    with patch("delivery.api._scheduler", mock_sched):
+        with patch("delivery.api.storage.init_db", side_effect=lambda: init_db()):
             from delivery.auth import get_current_user
-            from delivery.dashboard import app
+            from delivery.api import app
 
             async def _mock_user() -> dict[str, Any]:
                 return {"id": 1, "email": "a@b.com", "is_active": 1, "name": "A"}
@@ -35,13 +32,13 @@ def client(tmp_path: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) ->
             app.dependency_overrides[get_current_user] = _mock_user
 
             with TestClient(app, raise_server_exceptions=True) as c:
+                app.state.limiter._storage.reset()
                 yield c  # type: ignore[misc]
 
             app.dependency_overrides.pop(get_current_user, None)
 
 
 def _seed_user(db_path: str) -> None:
-    """Ensure user id=1 exists."""
     with sqlite3.connect(db_path) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute(
@@ -50,7 +47,6 @@ def _seed_user(db_path: str) -> None:
 
 
 def _seed(db_path: str) -> tuple[int, int]:
-    """Seed user, watchlist, keyword_list. Returns (watchlist_id, keyword_list_id)."""
     with sqlite3.connect(db_path) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute(
@@ -63,295 +59,212 @@ def _seed(db_path: str) -> tuple[int, int]:
     return wl_id, kl_id
 
 
-def _tok() -> str:
-    return generate_csrf_token()
+# ── Schedules ─────────────────────────────────────────────────────────────────
 
-
-def test_schedules_list_empty(client: TestClient) -> None:
-    resp = client.get("/schedules")
+def test_schedules_list_empty(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    _seed(os.environ["RUMBO_DB_PATH"])
+    resp = client.get("/api/schedules")
     assert resp.status_code == 200
-    assert "schedules" in resp.text.lower() or "No schedules" in resp.text or resp.status_code == 200
+    assert resp.json()["jobs"] == []
 
 
-def test_schedules_create_valid_cron(client: TestClient, tmp_path: pytest.TempPathFactory) -> None:
+def test_schedules_create_valid_cron(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
     db_path = os.environ["RUMBO_DB_PATH"]
     wl_id, kl_id = _seed(db_path)
 
-    resp = client.post(
-        "/schedules",
-        data={
-            "name": "Morning run",
-            "repeat": "custom",
-            "cron_expr": "0 9 * * *",
-            "run_time": "09:00",
-            "watchlist_id": str(wl_id),
-            "keyword_list_id": str(kl_id),
-            "csrf_token": _tok(),
-        },
-        follow_redirects=False,
-    )
-    assert resp.status_code == 303
-    assert resp.headers["location"] == "/schedules"
-
-    with sqlite3.connect(db_path) as conn:
-        row = conn.execute("SELECT name, enabled FROM scheduler_jobs WHERE created_by=1").fetchone()
-    assert row is not None
-    assert row[0] == "Morning run"
-    assert row[1] == 1
+    resp = client.post("/api/schedules", json={
+        "name": "Morning run",
+        "repeat": "custom",
+        "cron_expr": "0 9 * * *",
+        "run_time": "",
+        "watchlist_id": wl_id,
+        "keyword_list_id": kl_id,
+    })
+    assert resp.status_code == 201
+    job = resp.json()["job"]
+    assert job["name"] == "Morning run"
+    assert job["enabled"] == 1
 
 
-def test_schedules_create_invalid_cron_returns_error(client: TestClient, tmp_path: pytest.TempPathFactory) -> None:
+def test_schedules_create_invalid_cron_returns_422(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    wl_id, kl_id = _seed(os.environ["RUMBO_DB_PATH"])
+
+    resp = client.post("/api/schedules", json={
+        "name": "Bad cron",
+        "repeat": "custom",
+        "cron_expr": "not-a-cron",
+        "run_time": "",
+        "watchlist_id": wl_id,
+        "keyword_list_id": kl_id,
+    })
+    assert resp.status_code == 422
+
+
+def test_schedules_disable(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
     db_path = os.environ["RUMBO_DB_PATH"]
     wl_id, kl_id = _seed(db_path)
 
-    resp = client.post(
-        "/schedules",
-        data={
-            "name": "Bad cron",
-            "repeat": "custom",
-            "cron_expr": "not-a-cron",
-            "run_time": "09:00",
-            "watchlist_id": str(wl_id),
-            "keyword_list_id": str(kl_id),
-            "csrf_token": _tok(),
-        },
-    )
+    job_id = client.post("/api/schedules", json={
+        "name": "Job", "repeat": "daily", "run_time": "09:00",
+        "watchlist_id": wl_id, "keyword_list_id": kl_id,
+    }).json()["job"]["id"]
+
+    resp = client.post(f"/api/schedules/{job_id}/disable")
     assert resp.status_code == 200
-    assert "Invalid cron" in resp.text
-
-
-def test_schedules_disable(client: TestClient, tmp_path: pytest.TempPathFactory) -> None:
-    db_path = os.environ["RUMBO_DB_PATH"]
-    wl_id, kl_id = _seed(db_path)
-
-    client.post(
-        "/schedules",
-        data={
-            "name": "Job",
-            "repeat": "daily",
-            "run_time": "09:00",
-            "watchlist_id": str(wl_id),
-            "keyword_list_id": str(kl_id),
-            "csrf_token": _tok(),
-        },
-    )
-    with sqlite3.connect(db_path) as conn:
-        job_id = conn.execute("SELECT id FROM scheduler_jobs WHERE created_by=1").fetchone()[0]
-
-    resp = client.post(
-        f"/schedules/{job_id}/disable",
-        data={"csrf_token": _tok()},
-        follow_redirects=False,
-    )
-    assert resp.status_code == 303
 
     with sqlite3.connect(db_path) as conn:
         row = conn.execute("SELECT enabled FROM scheduler_jobs WHERE id=?", (job_id,)).fetchone()
     assert row[0] == 0
 
 
-def test_schedules_enable(client: TestClient, tmp_path: pytest.TempPathFactory) -> None:
+def test_schedules_enable(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
     db_path = os.environ["RUMBO_DB_PATH"]
     wl_id, kl_id = _seed(db_path)
 
-    client.post(
-        "/schedules",
-        data={
-            "name": "Job",
-            "repeat": "daily",
-            "run_time": "09:00",
-            "watchlist_id": str(wl_id),
-            "keyword_list_id": str(kl_id),
-            "csrf_token": _tok(),
-        },
-    )
-    with sqlite3.connect(db_path) as conn:
-        job_id = conn.execute("SELECT id FROM scheduler_jobs WHERE created_by=1").fetchone()[0]
+    job_id = client.post("/api/schedules", json={
+        "name": "Job", "repeat": "daily", "run_time": "09:00",
+        "watchlist_id": wl_id, "keyword_list_id": kl_id,
+    }).json()["job"]["id"]
 
-    client.post(f"/schedules/{job_id}/disable", data={"csrf_token": _tok()})
-    resp = client.post(
-        f"/schedules/{job_id}/enable",
-        data={"csrf_token": _tok()},
-        follow_redirects=False,
-    )
-    assert resp.status_code == 303
+    client.post(f"/api/schedules/{job_id}/disable")
+    resp = client.post(f"/api/schedules/{job_id}/enable")
+    assert resp.status_code == 200
 
     with sqlite3.connect(db_path) as conn:
         row = conn.execute("SELECT enabled FROM scheduler_jobs WHERE id=?", (job_id,)).fetchone()
     assert row[0] == 1
 
 
-def test_schedules_delete(client: TestClient, tmp_path: pytest.TempPathFactory) -> None:
+def test_schedules_delete(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
     db_path = os.environ["RUMBO_DB_PATH"]
     wl_id, kl_id = _seed(db_path)
 
-    client.post(
-        "/schedules",
-        data={
-            "name": "Job",
-            "repeat": "daily",
-            "run_time": "09:00",
-            "watchlist_id": str(wl_id),
-            "keyword_list_id": str(kl_id),
-            "csrf_token": _tok(),
-        },
-    )
-    with sqlite3.connect(db_path) as conn:
-        job_id = conn.execute("SELECT id FROM scheduler_jobs WHERE created_by=1").fetchone()[0]
+    job_id = client.post("/api/schedules", json={
+        "name": "Job", "repeat": "daily", "run_time": "09:00",
+        "watchlist_id": wl_id, "keyword_list_id": kl_id,
+    }).json()["job"]["id"]
 
-    resp = client.post(
-        f"/schedules/{job_id}/delete",
-        data={"csrf_token": _tok()},
-        follow_redirects=False,
-    )
-    assert resp.status_code == 303
+    resp = client.delete(f"/api/schedules/{job_id}")
+    assert resp.status_code == 200
 
     with sqlite3.connect(db_path) as conn:
         row = conn.execute("SELECT id FROM scheduler_jobs WHERE id=?", (job_id,)).fetchone()
     assert row is None
 
 
-def test_schedules_create_weekdays(client: TestClient, tmp_path: pytest.TempPathFactory) -> None:
-    """Weekdays repeat generates a mon-fri cron using names, not numbers."""
-    db_path = os.environ["RUMBO_DB_PATH"]
-    wl_id, kl_id = _seed(db_path)
+def test_schedules_create_weekdays(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    wl_id, kl_id = _seed(os.environ["RUMBO_DB_PATH"])
 
-    client.post(
-        "/schedules",
-        data={
-            "name": "Weekday job",
-            "repeat": "weekdays",
-            "run_time": "08:00",
-            "watchlist_id": str(wl_id),
-            "keyword_list_id": str(kl_id),
-            "csrf_token": _tok(),
-        },
-    )
-    with sqlite3.connect(db_path) as conn:
-        row = conn.execute("SELECT cron_expr FROM scheduler_jobs WHERE created_by=1").fetchone()
-    assert row is not None
-    assert "mon-fri" in row[0]
-    assert "0" not in row[0].split()[-1]  # day field uses names, not 1-5
+    resp = client.post("/api/schedules", json={
+        "name": "Weekday job", "repeat": "weekdays", "run_time": "08:00",
+        "watchlist_id": wl_id, "keyword_list_id": kl_id,
+    })
+    assert resp.status_code == 201
+    cron = resp.json()["job"]["cron_expr"]
+    assert "mon-fri" in cron
 
 
-def test_schedules_create_chosen_days(client: TestClient, tmp_path: pytest.TempPathFactory) -> None:
-    """Chosen days with mon,wed generates cron with day names."""
-    db_path = os.environ["RUMBO_DB_PATH"]
-    wl_id, kl_id = _seed(db_path)
+def test_schedules_create_chosen_days(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    wl_id, kl_id = _seed(os.environ["RUMBO_DB_PATH"])
 
-    client.post(
-        "/schedules",
-        data={
-            "name": "MWF job",
-            "repeat": "chosen",
-            "run_time": "09:00",
-            "days": ["mon", "wed", "fri"],
-            "watchlist_id": str(wl_id),
-            "keyword_list_id": str(kl_id),
-            "csrf_token": _tok(),
-        },
-    )
-    with sqlite3.connect(db_path) as conn:
-        row = conn.execute("SELECT cron_expr FROM scheduler_jobs WHERE created_by=1").fetchone()
-    assert row is not None
-    assert "mon" in row[0]
-    assert "wed" in row[0]
-    assert "fri" in row[0]
+    resp = client.post("/api/schedules", json={
+        "name": "MWF job", "repeat": "chosen", "run_time": "09:00",
+        "days": ["mon", "wed", "fri"],
+        "watchlist_id": wl_id, "keyword_list_id": kl_id,
+    })
+    assert resp.status_code == 201
+    cron = resp.json()["job"]["cron_expr"]
+    assert "mon" in cron and "wed" in cron and "fri" in cron
 
 
-def test_watchlist_crud(client: TestClient, tmp_path: pytest.TempPathFactory) -> None:
-    """Create watchlist and add/remove entry via routes."""
+# ── Watchlists ─────────────────────────────────────────────────────────────────
+
+def test_watchlist_crud(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
     _seed_user(os.environ["RUMBO_DB_PATH"])
-    # Create
-    resp = client.post(
-        "/watchlists",
-        data={
-            "name": "My watchers",
-            "handle": "paulgraham",
-            "entry_type": "user",
-            "display_name": "Paul Graham",
-            "csrf_token": _tok(),
-        },
-        follow_redirects=False,
-    )
-    assert resp.status_code == 303
-    loc = resp.headers["location"]
-    assert loc.startswith("/watchlists/")
-    wl_id = int(loc.split("/")[-1])
 
-    # Detail page renders
-    resp = client.get(f"/watchlists/{wl_id}")
+    resp = client.post("/api/watchlists", json={
+        "name": "My watchers", "handle": "paulgraham",
+        "entry_type": "user", "display_name": "Paul Graham",
+    })
+    assert resp.status_code == 201
+    wl_id = resp.json()["watchlist"]["id"]
+
+    resp = client.get(f"/api/watchlists/{wl_id}")
     assert resp.status_code == 200
-    assert "paulgraham" in resp.text
+    entries = resp.json()["watchlist"]["entries"]
+    assert any(e["identifier"] == "paulgraham" for e in entries)
 
-    # Add entry
-    resp = client.post(
-        f"/watchlists/{wl_id}/entries",
-        data={
-            "handle": "https://substack.com/@benedict",
-            "entry_type": "user",
-            "display_name": "",
-            "csrf_token": _tok(),
-        },
-        follow_redirects=False,
-    )
-    assert resp.status_code == 303
+    resp = client.post(f"/api/watchlists/{wl_id}/entries", json={
+        "handle": "https://substack.com/@benedict",
+        "entry_type": "user", "display_name": "",
+    })
+    assert resp.status_code == 201
 
-    # List page shows entry count
-    resp = client.get("/watchlists")
+    resp = client.get("/api/watchlists")
     assert resp.status_code == 200
-    assert "My watchers" in resp.text
+    names = [w["name"] for w in resp.json()["watchlists"]]
+    assert "My watchers" in names
 
 
-def test_keyword_list_crud(client: TestClient, tmp_path: pytest.TempPathFactory) -> None:
-    """Create keyword list and add/remove keywords."""
-    _seed_user(os.environ["RUMBO_DB_PATH"])
-    resp = client.post(
-        "/keyword-lists",
-        data={
-            "name": "AI topics",
-            "keywords": "LLM, generative AI, foundation models",
-            "csrf_token": _tok(),
-        },
-        follow_redirects=False,
-    )
-    assert resp.status_code == 303
-    loc = resp.headers["location"]
-    kl_id = int(loc.split("/")[-1])
-
-    resp = client.get(f"/keyword-lists/{kl_id}")
-    assert resp.status_code == 200
-    assert "LLM" in resp.text
-    assert "generative AI" in resp.text
-
-    # List page
-    resp = client.get("/keyword-lists")
-    assert resp.status_code == 200
-    assert "AI topics" in resp.text
-
-
-def test_delete_watchlist_blocked_by_schedule(client: TestClient, tmp_path: pytest.TempPathFactory) -> None:
-    """Deleting a watchlist in use by a schedule shows an error."""
+def test_watchlist_delete_blocked_by_schedule(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
     db_path = os.environ["RUMBO_DB_PATH"]
     wl_id, kl_id = _seed(db_path)
 
-    # Create a schedule using the watchlist
-    client.post(
-        "/schedules",
-        data={
-            "name": "Job",
-            "repeat": "daily",
-            "run_time": "09:00",
-            "watchlist_id": str(wl_id),
-            "keyword_list_id": str(kl_id),
-            "csrf_token": _tok(),
-        },
-    )
+    client.post("/api/schedules", json={
+        "name": "Job", "repeat": "daily", "run_time": "09:00",
+        "watchlist_id": wl_id, "keyword_list_id": kl_id,
+    })
 
-    resp = client.post(
-        f"/watchlists/{wl_id}/delete",
-        data={"csrf_token": _tok()},
-        follow_redirects=True,
-    )
+    resp = client.delete(f"/api/watchlists/{wl_id}")
+    assert resp.status_code == 409
+
+
+# ── Keyword lists ──────────────────────────────────────────────────────────────
+
+def test_keyword_list_crud(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    _seed_user(os.environ["RUMBO_DB_PATH"])
+
+    resp = client.post("/api/keyword-lists", json={
+        "name": "AI topics", "keywords": ["LLM", "generative AI", "foundation models"],
+    })
+    assert resp.status_code == 201
+    kl_id = resp.json()["keyword_list"]["id"]
+
+    resp = client.get(f"/api/keyword-lists/{kl_id}")
     assert resp.status_code == 200
-    assert "schedule" in resp.text.lower() or "Job" in resp.text
+    keywords = [k["keyword"] for k in resp.json()["keyword_list"]["keywords"]]
+    assert "LLM" in keywords
+    assert "generative AI" in keywords
+
+    resp = client.get("/api/keyword-lists")
+    assert resp.status_code == 200
+    names = [k["name"] for k in resp.json()["keyword_lists"]]
+    assert "AI topics" in names
+
+
+# ── Draft operations ───────────────────────────────────────────────────────────
+
+def test_drafts_approve_nonexistent_returns_404(client: TestClient) -> None:
+    resp = client.post("/api/drafts/99999/approve", json={"content": "test"})
+    assert resp.status_code == 404
+
+
+def test_drafts_reject_nonexistent_returns_404(client: TestClient) -> None:
+    resp = client.post("/api/drafts/99999/reject")
+    assert resp.status_code == 404
+
+
+def test_drafts_edit_nonexistent_returns_404(client: TestClient) -> None:
+    resp = client.patch("/api/drafts/99999", json={"content": "test"})
+    assert resp.status_code == 404

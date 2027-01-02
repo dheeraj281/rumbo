@@ -50,7 +50,8 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 def create_access_token(user_id: int, email: str, expires_delta: timedelta) -> str:
     expire = datetime.now(UTC) + expires_delta
-    payload: dict[str, Any] = {"sub": str(user_id), "email": email, "exp": expire}
+    jti = secrets.token_hex(16)
+    payload: dict[str, Any] = {"sub": str(user_id), "email": email, "exp": expire, "jti": jti}
     token: str = jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
     return token
 
@@ -65,13 +66,17 @@ def decode_access_token(token: str) -> dict[str, Any] | None:
 
 # ── FastAPI dependency ─────────────────────────────────────────────────────────
 
-async def get_current_user(request: Request) -> dict[str, Any]:
-    """Read JWT cookie → verify → fetch user. Raises 401 if not authenticated."""
+async def get_current_user(request: Request, response: Response) -> dict[str, Any]:
+    """Read JWT cookie → verify → check denylist → fetch user. Raises 401 if not authenticated.
+    Refreshes the cookie when less than 4 hours remain, implementing a sliding session."""
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
     payload = decode_access_token(token)
     if not payload:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    jti = payload.get("jti")
+    if jti and storage.is_token_revoked(jti):
         raise HTTPException(status_code=401, detail="Invalid or expired token")
     try:
         user_id = int(payload["sub"])
@@ -80,7 +85,14 @@ async def get_current_user(request: Request) -> dict[str, Any]:
     user = storage.get_user_by_id(user_id)
     if not user or not user.get("is_active"):
         raise HTTPException(status_code=401, detail="User not found or inactive")
-    # Strip sensitive columns — routes receive only safe fields
+
+    # Sliding session: refresh cookie when less than 4 hours remain
+    exp = payload.get("exp", 0)
+    remaining = exp - datetime.now(UTC).timestamp()
+    if remaining < 4 * 3600:
+        new_token = create_access_token(user_id, str(user["email"]), timedelta(hours=8))
+        _set_auth_cookie(response, new_token, 60 * 60 * 8)
+
     return _safe_user(user)
 
 
@@ -152,7 +164,8 @@ auth_router = APIRouter(prefix="/auth")
 
 
 @auth_router.post("/register", status_code=201)
-async def register(body: RegisterBody) -> JSONResponse:
+@limiter.limit("5/minute")
+async def register(request: Request, body: RegisterBody) -> JSONResponse:
     try:
         form = RegisterBody.model_validate(body.model_dump())
     except ValidationError as exc:
@@ -169,10 +182,10 @@ async def register(body: RegisterBody) -> JSONResponse:
     if user_id is None:
         raise HTTPException(status_code=409, detail="Email already registered.")
 
-    token = create_access_token(user_id, str(form.email), timedelta(hours=1))
+    token = create_access_token(user_id, str(form.email), timedelta(hours=8))
     user = storage.get_user_by_id(user_id)
     resp = JSONResponse({"user": _safe_user(user)}, status_code=201)
-    _set_auth_cookie(resp, token, 60 * 60)
+    _set_auth_cookie(resp, token, 60 * 60 * 8)
     return resp
 
 
@@ -194,7 +207,7 @@ async def login(request: Request, body: LoginBody) -> JSONResponse:
     if not user or not valid or not user.get("is_active"):
         raise HTTPException(status_code=401, detail=_INVALID_MSG)
 
-    max_age = 60 * 60 * 24 * 30 if body.remember_me else 60 * 60
+    max_age = 60 * 60 * 24 * 30 if body.remember_me else 60 * 60 * 8
     token = create_access_token(int(user["id"]), str(user["email"]), timedelta(seconds=max_age))
     resp = JSONResponse({"user": _safe_user(user)})
     _set_auth_cookie(resp, token, max_age)
@@ -202,7 +215,16 @@ async def login(request: Request, body: LoginBody) -> JSONResponse:
 
 
 @auth_router.post("/logout")
-async def logout() -> JSONResponse:
+async def logout(request: Request) -> JSONResponse:
+    token = request.cookies.get(COOKIE_NAME)
+    if token:
+        payload = decode_access_token(token)
+        if payload:
+            jti = payload.get("jti")
+            exp = payload.get("exp")
+            if jti and exp:
+                expires_at = datetime.fromtimestamp(int(exp), tz=UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+                storage.revoke_token(jti, expires_at)
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(key=COOKIE_NAME, path="/")
     return resp

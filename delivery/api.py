@@ -7,10 +7,24 @@ No HTML templates. No CSRF tokens. All responses are JSON.
 
 from __future__ import annotations
 
+import logging
 import re
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlparse
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s — %(message)s",
+    datefmt="%H:%M:%S",
+)
+# Keep noisy third-party loggers at WARNING
+logging.getLogger("apscheduler").setLevel(logging.WARNING)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+logging.getLogger("openai").setLevel(logging.WARNING)
+
+_log = logging.getLogger(__name__)
 
 from apscheduler.triggers.cron import CronTrigger
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -30,6 +44,9 @@ _scheduler = SchedulerService()
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> Any:
     storage.init_db()
+    reset = storage.reset_stuck_scheduler_jobs()
+    if reset:
+        _log.info("lifespan: reset %d stuck running job(s) to failed", reset)
     _scheduler.start()
     yield
     _scheduler.shutdown()
@@ -52,12 +69,12 @@ app.include_router(auth_router)
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
-def _enrich_drafts(drafts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _enrich_drafts(drafts: list[dict[str, Any]], user_id: int) -> list[dict[str, Any]]:
     for d in drafts:
         d["source_post_title"] = None
         d["source_post_author"] = None
         if d.get("type") == "comment" and d.get("source_post_url"):
-            post = storage.get_post_by_url(d["source_post_url"])
+            post = storage.get_post_by_url(d["source_post_url"], user_id=user_id)
             if post:
                 d["source_post_title"] = post.get("title")
                 d["source_post_author"] = post.get("author_name")
@@ -139,8 +156,8 @@ async def get_drafts(
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     user_id: int = int(current_user["id"])
-    pending = _enrich_drafts(storage.get_pending_drafts(user_id=user_id))
-    approved = _enrich_drafts(storage.get_approved_drafts(user_id=user_id))
+    pending = _enrich_drafts(storage.get_pending_drafts(user_id=user_id), user_id)
+    approved = _enrich_drafts(storage.get_approved_drafts(user_id=user_id), user_id)
     counts = storage.get_draft_counts(user_id=user_id)
     runs = storage.get_recent_pipeline_runs(user_id=user_id, limit=1)
 
@@ -162,7 +179,8 @@ async def approve_draft(
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     user_id: int = int(current_user["id"])
-    storage.update_draft_content(draft_id, body.content, user_id=user_id)
+    if storage.update_draft_content(draft_id, body.content, user_id=user_id) == 0:
+        raise HTTPException(status_code=404, detail="Draft not found")
     storage.update_draft_status(draft_id, "approved", user_id=user_id)
     return {"ok": True}
 
@@ -173,7 +191,8 @@ async def reject_draft(
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     user_id: int = int(current_user["id"])
-    storage.update_draft_status(draft_id, "rejected", user_id=user_id)
+    if storage.update_draft_status(draft_id, "rejected", user_id=user_id) == 0:
+        raise HTTPException(status_code=404, detail="Draft not found")
     return {"ok": True}
 
 
@@ -184,14 +203,17 @@ async def edit_draft(
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     user_id: int = int(current_user["id"])
-    storage.update_draft_content(draft_id, body.content, user_id=user_id)
+    if storage.update_draft_content(draft_id, body.content, user_id=user_id) == 0:
+        raise HTTPException(status_code=404, detail="Draft not found")
     return {"ok": True}
 
 
 # ── Polish a draft ─────────────────────────────────────────────────────────────
 
 @app.post("/api/polish")
+@limiter.limit("10/hour")
 async def polish(
+    request: Request,
     body: PolishBody,
     _cu: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
@@ -206,7 +228,8 @@ async def polish(
         draft = await gen.generate_from_draft(body.rough_draft, [body.keyword])
         return {"result": draft.content, "error": None}
     except Exception as exc:
-        return {"result": None, "error": str(exc)}
+        _log.exception("Polish failed: %s", exc)
+        return {"result": None, "error": "Polishing failed — check the server log for details."}
 
 
 @app.post("/api/polish/save", status_code=201)

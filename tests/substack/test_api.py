@@ -317,6 +317,9 @@ _POST_DETAILS_FIXTURE = {
         "body_text": "Content here",
         "body_is_preview": False,
         "wordcount": 1200,
+        "publication_id": 777,
+        "podcast_duration": 0,
+        "video_duration": 0,
     }
 }
 
@@ -446,7 +449,7 @@ _CATEGORY_PUBLICATIONS_FIXTURE = {
 }
 
 _CATEGORY_FEED_FIXTURE = {
-    "category": {"category_id": "4", "name": "Technology"},
+    "category": {"category_id": 4, "name": "Technology"},
     "sort_by": "top",
     "pages": 1,
     "count": 2,
@@ -556,7 +559,7 @@ _SEARCH_USERS_FIXTURE = {
             "paid_subscriber_band": "1k-5k",
             "paid_subscriber_floor": 1000,
             "primary_publication": {
-                "publication_id": "pub-99",
+                "publication_id": 99,
                 "name": "Alice's Newsletter",
                 "subdomain": "alice",
                 "url": "https://alice.substack.com",
@@ -573,7 +576,7 @@ _SEARCH_PUBLICATIONS_FIXTURE = {
     "count": 2,
     "publications": [
         {
-            "publication_id": "pub-1",
+            "publication_id": 1,
             "name": "AI Weekly",
             "subdomain": "aiweekly",
             "url": "https://aiweekly.substack.com",
@@ -585,7 +588,7 @@ _SEARCH_PUBLICATIONS_FIXTURE = {
             "bestseller_tier": 10000,
         },
         {
-            "publication_id": "pub-2",
+            "publication_id": 2,
             "name": "Deep Learning Daily",
             "subdomain": "dld",
             "url": "https://dld.substack.com",
@@ -646,7 +649,7 @@ async def test_search_users_primary_publication() -> None:
 
     pub = result.users[0].primary_publication
     assert pub is not None
-    assert pub.publication_id == "pub-99"
+    assert pub.publication_id == "99"
     assert pub.name == "Alice's Newsletter"
 
 
@@ -660,7 +663,7 @@ async def test_search_publications_returns_typed_result() -> None:
     assert result.query == "ai newsletter"
     assert result.has_next_page is True
     assert len(result.publications) == 2
-    assert result.publications[0].publication_id == "pub-1"
+    assert result.publications[0].publication_id == "1"
     assert result.publications[0].subscriber_count == 50000
 
 
@@ -700,7 +703,7 @@ _PUB_RECS_URL = "https://apidirect.io/v1/substack/publication/recommendations"
 
 _PUB_DETAILS_FIXTURE = {
     "publication": {
-        "publication_id": "pub-10",
+        "publication_id": 10,
         "name": "AI Insider",
         "subdomain": "aiinsider",
         "url": "https://aiinsider.substack.com",
@@ -741,13 +744,16 @@ _PUB_POSTS_FIXTURE = {
             "author_id": "60",
             "likes": 320,
             "type": "newsletter",
+            "publication_id": 10,
+            "podcast_duration": 0,
+            "video_duration": 0,
         }
     ],
 }
 
 _PUB_RECS_FIXTURE = {
     "publication": {
-        "publication_id": "pub-10",
+        "publication_id": 10,
         "name": "AI Insider",
         "subdomain": "aiinsider",
         "url": "https://aiinsider.substack.com",
@@ -757,7 +763,7 @@ _PUB_RECS_FIXTURE = {
     "recommended_by_count": 1,
     "recommends": [
         {
-            "publication_id": "pub-20",
+            "publication_id": 20,
             "name": "ML Digest",
             "subdomain": "mldigest",
             "url": "https://mldigest.substack.com",
@@ -767,7 +773,7 @@ _PUB_RECS_FIXTURE = {
     ],
     "recommended_by": [
         {
-            "publication_id": "pub-30",
+            "publication_id": 30,
             "name": "Data Science Now",
             "subdomain": "dsnow",
             "url": "https://dsnow.substack.com",
@@ -786,7 +792,7 @@ async def test_publication_details_happy_path() -> None:
 
     assert isinstance(result, PublicationDetailsResult)
     assert result.publication is not None
-    assert result.publication.publication_id == "pub-10"
+    assert result.publication.publication_id == "10"
     assert result.publication.name == "AI Insider"
     assert len(result.publication.contributors) == 1
     assert result.publication.contributors[0].username == "karen"
@@ -825,10 +831,10 @@ async def test_publication_recommendations_happy_path() -> None:
 
     assert isinstance(result, PublicationRecommendationsResult)
     assert result.publication is not None
-    assert result.publication.publication_id == "pub-10"
+    assert result.publication.publication_id == "10"
     assert result.recommends_count == 2
     assert len(result.recommends) == 1
-    assert result.recommends[0].publication_id == "pub-20"
+    assert result.recommends[0].publication_id == "20"
     assert len(result.recommended_by) == 1
 
 
@@ -856,7 +862,7 @@ _POST_LIKES_FIXTURE = {
             "bestseller_tier": 1000,
             "is_bestseller": True,
             "primary_publication": {
-                "publication_id": "pub-70",
+                "publication_id": 70,
                 "name": "Leo's Letter",
                 "subdomain": "leo",
                 "url": "https://leo.substack.com",
@@ -920,7 +926,7 @@ async def test_post_likes_happy_path() -> None:
     assert result.likes[0].user_id == "70"
     assert result.likes[0].is_bestseller is True
     assert result.likes[0].primary_publication is not None
-    assert result.likes[0].primary_publication.publication_id == "pub-70"
+    assert result.likes[0].primary_publication.publication_id == "70"
 
 
 @pytest.mark.anyio

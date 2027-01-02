@@ -127,10 +127,12 @@ class BaseHTTPClient:
 
     async def _request(self, endpoint: str, params: dict[str, Any]) -> dict[str, Any]:
         api_key = os.environ[self._config.api_key_env]
+        ssl_verify = os.environ.get("SSL_VERIFY", "true").lower() not in ("false", "0", "no")
         async with httpx.AsyncClient(
             base_url=self._config.base_url,
             headers={"X-API-Key": api_key},
             timeout=httpx.Timeout(connect=5.0, read=30.0, write=5.0, pool=5.0),
+            verify=ssl_verify,
         ) as client:
             response = await client.get(endpoint, params=params)
             self._handle_errors(response)

@@ -555,7 +555,8 @@ class TestRunAnalyzer:
         )
         monkeypatch.setattr("src.substack.analyzer.analyze_note", AsyncMock(return_value=None))
         await run_analyzer(_make_voice_profile(), user_id=1, llm_client=_MockLLMClient(_valid_llm_response()))
-        assert mocks["mark_post_processed"].call_count == 2
+        assert mocks["mark_post_processed"].call_count == 1  # only p2 succeeded
+        mocks["mark_post_processed"].assert_called_once_with("p2", 1)
         assert mocks["upsert_seen_post_analysis"].call_count == 1  # only p2 got analysis
 
     @pytest.mark.anyio
