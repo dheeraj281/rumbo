@@ -45,7 +45,7 @@ def _recent() -> str:
 
 
 def _old() -> str:
-    return _ago(25)
+    return _ago(121)  # > 5 days, filtered by all time windows
 
 
 # ── load_categories ────────────────────────────────────────────────────────────
@@ -118,15 +118,15 @@ async def test_source_watchlist_publications_cap_at_5_calls(
 
 
 @pytest.mark.anyio
-async def test_source_watchlist_publications_exception_returns_empty(
+async def test_source_watchlist_publications_exception_reraises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def mock_failing(**kwargs: object) -> PublicationPostsResult:
         raise RuntimeError("API down")
 
     monkeypatch.setattr("src.substack.discovery.api.publication_posts", mock_failing)
-    result = await source_watchlist_publications([{"type": "publication", "identifier": "p"}])
-    assert result == []
+    with pytest.raises(RuntimeError, match="API down"):
+        await source_watchlist_publications([{"type": "publication", "identifier": "p"}])
 
 
 # ── source_watchlist_user_posts ────────────────────────────────────────────────
@@ -241,16 +241,15 @@ async def test_source_category_feed_splits_by_type(
 
 
 @pytest.mark.anyio
-async def test_source_category_feed_exception_returns_empty_tuple(
+async def test_source_category_feed_exception_reraises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def mock_failing(**kwargs: object) -> CategoryFeedResult:
+    async def mock_failing(*args: object, **kwargs: object) -> CategoryFeedResult:
         raise RuntimeError("API down")
 
     monkeypatch.setattr("src.substack.discovery.api.category_feed", mock_failing)
-    posts, notes = await source_category_feed(["technology"])
-    assert posts == []
-    assert notes == []
+    with pytest.raises(RuntimeError, match="API down"):
+        await source_category_feed(["technology"])
 
 
 @pytest.mark.anyio
@@ -273,7 +272,7 @@ async def test_source_category_feed_cap_at_5_calls(
 # ── source_keyword_posts ───────────────────────────────────────────────────────
 
 @pytest.mark.anyio
-async def test_source_keyword_posts_uses_posted_ago_1d(
+async def test_source_keyword_posts_uses_posted_ago_7d(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[dict[str, object]] = []
@@ -282,12 +281,12 @@ async def test_source_keyword_posts_uses_posted_ago_1d(
         query: str, *, posted_ago: str | None = None, **kwargs: object
     ) -> SearchPostsResult:
         calls.append({"query": query, "posted_ago": posted_ago})
-        return SearchPostsResult(posts=[SubstackPost(post_id=query)])
+        return SearchPostsResult(posts=[SubstackPost(post_id=query, date=_ago(0))])
 
     monkeypatch.setattr("src.substack.discovery.api.search_posts", mock_search_posts)
     result = await source_keyword_posts(["AI", "tech"])
     assert len(calls) == 2
-    assert all(c["posted_ago"] == "1d" for c in calls)
+    assert all(c["posted_ago"] == "7d" for c in calls)
     assert len(result) == 2
 
 

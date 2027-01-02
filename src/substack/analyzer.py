@@ -45,7 +45,7 @@ _SYSTEM_PROMPT = (
     "Required keys:\n"
     "  body_summary     – 2-3 sentence summary of what the post/note argues\n"
     "  key_argument     – the central claim in one sentence\n"
-    "  uncovered_angles – list of 2-4 specific stances absent from existing comments\n"
+    "  uncovered_angles – list with exactly 1 specific stance absent from existing comments\n"
     "  best_angle       – the single best angle for THIS user given their voice profile\n"
     "  relevance_score  – float 0.0–1.0 (gap size × voice fit; 0=nothing to add, "
     "1=perfect fit)\n\n"
@@ -284,7 +284,6 @@ async def run_analyzer(
             raise
         except Exception as exc:
             _log.error("run_analyzer: failed post_id=%s — %s", post_id, exc)
-            storage.mark_post_processed(post_id, user_id)
             result.skipped += 1
             result.errors.append(f"post {post_id}: {exc}")
 
@@ -301,7 +300,6 @@ async def run_analyzer(
             raise
         except Exception as exc:
             _log.error("run_analyzer: failed note_id=%s — %s", note_id, exc)
-            storage.mark_note_processed(note_id, user_id)
             result.skipped += 1
             result.errors.append(f"note {note_id}: {exc}")
 

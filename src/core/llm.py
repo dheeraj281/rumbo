@@ -66,8 +66,10 @@ class GPTClient(LLMClient):
     }
 
     def __init__(self, models: dict[ModelTier, str] | None = None) -> None:
+        import httpx2
         from openai import AsyncOpenAI
-        self._client = AsyncOpenAI()
+        ssl_verify = os.environ.get("SSL_VERIFY", "true").lower() not in ("false", "0", "no")
+        self._client = AsyncOpenAI(http_client=httpx2.AsyncClient(verify=ssl_verify))
         self._models: dict[ModelTier, str] = models or dict(self._DEFAULT_MODELS)
         if gen := os.environ.get("RUMBO_MODEL_GENERATE"):
             self._models[ModelTier.GENERATE] = gen
@@ -109,8 +111,10 @@ class ClaudeClient(LLMClient):
 
     def __init__(self, models: dict[ModelTier, str] | None = None) -> None:
         try:
+            import httpx
             from anthropic import AsyncAnthropic
-            self._client = AsyncAnthropic()
+            ssl_verify = os.environ.get("SSL_VERIFY", "true").lower() not in ("false", "0", "no")
+            self._client = AsyncAnthropic(http_client=httpx.AsyncClient(verify=ssl_verify))  # anthropic still uses httpx
         except ImportError as exc:
             raise ImportError(
                 "anthropic package not installed. Run: uv add anthropic"

@@ -6,7 +6,7 @@ Schema: docs/guides/architecture.md — Database Schema section.
 
 Tables: api_usage, seen_posts, drafts, voice_profiles, llm_usage, response_cache,
         users, watchlists, watchlist_entries, keyword_lists, keyword_entries,
-        discovered_posts, discovered_notes, seen_notes, scheduler_jobs
+        discovered_posts, discovered_notes, seen_notes, scheduler_jobs, revoked_tokens
 """
 
 from __future__ import annotations
@@ -52,6 +52,7 @@ def init_db() -> None:
     setup_generator_db()
     setup_pipeline_db()
     setup_scheduler_db()
+    setup_auth_db()
 
 
 def setup_discovery_db() -> None:
@@ -680,45 +681,53 @@ def get_recent_pipeline_runs(user_id: int | None = None, limit: int = 20) -> lis
         return [dict(r) for r in rows]
 
 
-def get_post_by_url(url: str) -> dict[str, Any] | None:
-    """Return discovered_posts row where url matches, or None."""
+def get_post_by_url(url: str, user_id: int | None = None) -> dict[str, Any] | None:
+    """Return discovered_posts row where url matches for this user, or None."""
     with _get_conn() as conn:
         conn.row_factory = sqlite3.Row
-        row = conn.execute(
-            "SELECT * FROM discovered_posts WHERE url = ?",
-            (url,),
-        ).fetchone()
+        if user_id is not None:
+            row = conn.execute(
+                "SELECT * FROM discovered_posts WHERE url = ? AND user_id = ?",
+                (url, user_id),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT * FROM discovered_posts WHERE url = ?",
+                (url,),
+            ).fetchone()
         return dict(row) if row else None
 
 
-def update_draft_status(draft_id: int, status: str, user_id: int | None = None) -> None:
-    """Set drafts.status for the given id. Pass user_id to enforce ownership."""
+def update_draft_status(draft_id: int, status: str, user_id: int | None = None) -> int:
+    """Set drafts.status for the given id. Pass user_id to enforce ownership. Returns rows affected."""
     with _get_conn() as conn:
         if user_id is not None:
-            conn.execute(
+            cursor = conn.execute(
                 "UPDATE drafts SET status = ? WHERE id = ? AND user_id = ?",
                 (status, draft_id, user_id),
             )
         else:
-            conn.execute(
+            cursor = conn.execute(
                 "UPDATE drafts SET status = ? WHERE id = ?",
                 (status, draft_id),
             )
+        return cursor.rowcount
 
 
-def update_draft_content(draft_id: int, content: str, user_id: int | None = None) -> None:
-    """Overwrite drafts.content for the given id. Pass user_id to enforce ownership."""
+def update_draft_content(draft_id: int, content: str, user_id: int | None = None) -> int:
+    """Overwrite drafts.content for the given id. Pass user_id to enforce ownership. Returns rows affected."""
     with _get_conn() as conn:
         if user_id is not None:
-            conn.execute(
+            cursor = conn.execute(
                 "UPDATE drafts SET content = ? WHERE id = ? AND user_id = ?",
                 (content, draft_id, user_id),
             )
         else:
-            conn.execute(
+            cursor = conn.execute(
                 "UPDATE drafts SET content = ? WHERE id = ?",
                 (content, draft_id),
             )
+        return cursor.rowcount
 
 
 # ── Scheduler reads/writes ─────────────────────────────────────────────────────
@@ -757,7 +766,10 @@ def get_scheduler_jobs(user_id: int) -> list[dict[str, Any]]:
             """,
             (user_id,),
         ).fetchall()
-        return [dict(r) for r in rows]
+        result = [dict(r) for r in rows]
+        for r in result:
+            r["enabled"] = bool(r["enabled"])
+        return result
 
 
 def get_scheduler_job(job_id: int, user_id: int) -> dict[str, Any] | None:
@@ -768,7 +780,11 @@ def get_scheduler_job(job_id: int, user_id: int) -> dict[str, Any] | None:
             "SELECT * FROM scheduler_jobs WHERE id = ? AND created_by = ?",
             (job_id, user_id),
         ).fetchone()
-        return dict(row) if row else None
+        if row is None:
+            return None
+        result = dict(row)
+        result["enabled"] = bool(result["enabled"])
+        return result
 
 
 def get_scheduler_job_by_id(job_id: int) -> dict[str, Any] | None:
@@ -818,6 +834,15 @@ def update_scheduler_job_run(job_id: int, last_run_at: str, last_run_status: str
         )
 
 
+def reset_stuck_scheduler_jobs() -> int:
+    """Set any job stuck at last_run_status='running' to 'failed'. Returns count reset."""
+    with _get_conn() as conn:
+        cursor = conn.execute(
+            "UPDATE scheduler_jobs SET last_run_status = 'failed' WHERE last_run_status = 'running'"
+        )
+        return cursor.rowcount
+
+
 def get_all_enabled_scheduler_jobs() -> list[dict[str, Any]]:
     """All enabled=1 rows across all users — used at startup to re-register jobs."""
     with _get_conn() as conn:
@@ -848,6 +873,49 @@ def get_user_keyword_lists(user_id: int) -> list[dict[str, Any]]:
             (user_id,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+# ── Auth DB setup & token denylist ────────────────────────────────────────────
+
+def setup_auth_db() -> None:
+    """Create auth-related tables. Called from init_db()."""
+    with _get_conn() as conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS revoked_tokens (
+                jti        TEXT PRIMARY KEY,
+                expires_at TEXT NOT NULL
+            );
+        """)
+    prune_revoked_tokens()
+
+
+def revoke_token(jti: str, expires_at: str) -> None:
+    """Add a JWT ID to the denylist."""
+    with _get_conn() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO revoked_tokens (jti, expires_at) VALUES (?, ?)",
+            (jti, expires_at),
+        )
+
+
+def is_token_revoked(jti: str) -> bool:
+    """Return True if the JWT ID is in the denylist."""
+    with _get_conn() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM revoked_tokens WHERE jti = ?",
+            (jti,),
+        ).fetchone()
+        return row is not None
+
+
+def prune_revoked_tokens() -> None:
+    """Remove entries whose tokens have already expired — keeps the table small."""
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    with _get_conn() as conn:
+        conn.execute(
+            "DELETE FROM revoked_tokens WHERE expires_at < ?",
+            (now,),
+        )
 
 
 # ── Auth reads/writes ──────────────────────────────────────────────────────────
@@ -943,11 +1011,11 @@ def get_watchlist_detail(watchlist_id: int, user_id: int) -> dict[str, Any] | No
 
 
 def delete_watchlist(watchlist_id: int, user_id: int) -> None:
-    """Raises ValueError if watchlist is referenced by any schedule."""
+    """Raises ValueError if watchlist is referenced by any of this user's schedules."""
     with _get_conn() as conn:
         job = conn.execute(
-            "SELECT name FROM scheduler_jobs WHERE watchlist_id = ? LIMIT 1",
-            (watchlist_id,),
+            "SELECT name FROM scheduler_jobs WHERE watchlist_id = ? AND created_by = ? LIMIT 1",
+            (watchlist_id, user_id),
         ).fetchone()
         if job:
             raise ValueError(
@@ -1063,11 +1131,11 @@ def get_keyword_list_detail(keyword_list_id: int, user_id: int) -> dict[str, Any
 
 
 def delete_keyword_list(keyword_list_id: int, user_id: int) -> None:
-    """Raises ValueError if keyword list is referenced by any schedule."""
+    """Raises ValueError if keyword list is referenced by any of this user's schedules."""
     with _get_conn() as conn:
         job = conn.execute(
-            "SELECT name FROM scheduler_jobs WHERE keyword_list_id = ? LIMIT 1",
-            (keyword_list_id,),
+            "SELECT name FROM scheduler_jobs WHERE keyword_list_id = ? AND created_by = ? LIMIT 1",
+            (keyword_list_id, user_id),
         ).fetchone()
         if job:
             raise ValueError(

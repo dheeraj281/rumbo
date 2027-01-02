@@ -45,11 +45,11 @@ _POST_FIXTURE: dict = {
     "cover_image_url": "https://example.com/cover.jpg",
     "audio_url": "https://example.com/audio.mp3",
     "podcast_url": "https://example.com/podcast",
-    "podcast_duration": "30:00",
+    "podcast_duration": 1800,
     "podcast_image_url": "https://example.com/podcast.jpg",
-    "video_duration": "10:00",
+    "video_duration": 600,
     "publication": "example",
-    "publication_id": "pub_1",
+    "publication_id": 743591,
     "publication_url": "https://example.substack.com",
     "unknown_future_field": "should be ignored",
 }
@@ -63,10 +63,18 @@ def test_substack_post_all_documented_fields() -> None:
     assert post.reactions == {"❤️": 12}
     assert post.audio_url == "https://example.com/audio.mp3"
     assert post.podcast_url == "https://example.com/podcast"
-    assert post.podcast_duration == "30:00"
+    assert post.podcast_duration == "1800"
     assert post.podcast_image_url == "https://example.com/podcast.jpg"
-    assert post.video_duration == "10:00"
+    assert post.video_duration == "600"
     assert post.publication == "example"
+
+
+def test_substack_post_coerces_int_fields_to_str() -> None:
+    """Real API returns publication_id, podcast_duration, video_duration as integers."""
+    post = SubstackPost.model_validate(_POST_FIXTURE)
+    assert post.publication_id == "743591"
+    assert post.podcast_duration == "1800"
+    assert post.video_duration == "600"
 
 
 def test_substack_post_ignores_unknown_fields() -> None:
@@ -295,7 +303,7 @@ def test_category_feed_item_all_documented_fields() -> None:
 
 def test_category_feed_result_has_category_object() -> None:
     result = CategoryFeedResult.model_validate({
-        "category": {"category_id": "4", "name": "Technology"},
+        "category": {"category_id": 4, "name": "Technology"},
         "sort_by": "top",
         "pages": 1,
         "count": 1,

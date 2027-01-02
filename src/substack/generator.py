@@ -32,8 +32,8 @@ _log = logging.getLogger(__name__)
 
 # ── Word-count constraints ────────────────────────────────────────────────────
 
-_COMMENT_WORDS = (80, 300)
-_NOTE_WORDS    = (50, 150)
+_COMMENT_WORDS = (40, 80)
+_NOTE_WORDS    = (50, 100)
 
 # ── AI slop detection ─────────────────────────────────────────────────────────
 
@@ -187,12 +187,12 @@ class SubstackGenerator(BaseGenerator):
         )
 
         drafts: list[BaseDraft] = []
-        for angle in analysis.uncovered_angles[:3]:
+        for angle in analysis.uncovered_angles[:1]:
+            body_excerpt = analysis.body_text[:3000] + "…" if len(analysis.body_text) > 3000 else analysis.body_text
             user_msg = (
-                f"Post: {analysis.post_title}\n"
-                f"Summary: {analysis.body_summary}\n"
-                f"Core argument: {analysis.key_argument}\n"
-                f"Missing angle to address: {angle}"
+                f"Post: {analysis.post_title}\n\n"
+                f"{body_excerpt}\n\n"
+                f"Angle to address (not yet in comments): {angle}"
             )
             raw  = await self.llm.complete_json(system=system, user=user_msg, tier=ModelTier.GENERATE)
             out  = _CommentOutput.model_validate(json.loads(raw))
@@ -224,7 +224,12 @@ class SubstackGenerator(BaseGenerator):
             voice_summary=_voice_summary(self.voice),
             avoid_phrases=", ".join(avoid) or "none",
         )
-        user_msg = f"Topic: {seed.key_argument}"
+        body_excerpt = seed.body_text[:3000] + "…" if len(seed.body_text) > 3000 else seed.body_text
+        user_msg = (
+            f"Post: {seed.post_title}\n\n"
+            f"{body_excerpt}\n\n"
+            f"Write a note staking out your position on the central idea above."
+        )
 
         raw = await self.llm.complete_json(system=system, user=user_msg, tier=ModelTier.GENERATE)
         out = _NoteOutput.model_validate(json.loads(raw))
@@ -319,7 +324,7 @@ async def run_generator(platform: str = "substack", user_id: int | None = None) 
 
     for analysis in note_analyses:
         try:
-            drafts.extend(await gen.generate_comment(analysis, draft_type="note"))
+            drafts.extend(await gen.generate_comment(analysis, draft_type="comment"))
         except QuotaExceededError:
             raise
         except Exception as exc:

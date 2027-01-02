@@ -1,4 +1,12 @@
 services:
+  frontend:
+    build: ./rumbo-frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - app
+    restart: unless-stopped
+
   app:
     build: .
     ports:
@@ -11,6 +19,7 @@ services:
       RUMBO_VOICE_PROFILE_PATH: /app/data/voice_profile.json
       # HTTP in local dev — no TLS, so cookies don't need Secure flag
       RUMBO_COOKIE_SECURE: "false"
+      SSL_VERIFY: "false"
     volumes:
       # Source code — uvicorn --reload picks up every save automatically
       - ./src:/app/src

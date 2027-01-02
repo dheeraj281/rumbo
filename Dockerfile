@@ -18,7 +18,7 @@ COPY . .
 EXPOSE 8000
 
 # --reload watches mounted source dirs for changes and restarts automatically
-CMD ["uvicorn", "delivery.dashboard:app", \
+CMD ["uvicorn", "delivery.api:app", \
      "--host", "0.0.0.0", \
      "--port", "8000", \
      "--reload"]

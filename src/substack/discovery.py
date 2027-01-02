@@ -61,13 +61,15 @@ def load_categories(path: Path | None = None) -> list[dict[str, Any]]:
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
-def _within_24h(date_str: str | None) -> bool:
-    """Return True if date_str is within the last 24 hours."""
+def _within_days(date_str: str | None, days: int) -> bool:
+    """Return True if date_str is within the last N days."""
     if not date_str:
         return False
     try:
-        cutoff = datetime.now(UTC) - timedelta(hours=24)
+        cutoff = datetime.now(UTC) - timedelta(days=days)
         dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
         return dt >= cutoff
     except ValueError:
         return False
@@ -84,10 +86,10 @@ async def source_watchlist_publications(
     try:
         for entry in targets:
             result = await api.publication_posts(publication=entry["identifier"])
-            posts.extend(p for p in result.posts if _within_24h(p.date))
+            posts.extend(p for p in result.posts if _within_days(p.date, 1))
     except Exception as exc:
         logger.warning("source_watchlist_publications failed: %s", exc)
-        return []
+        raise
     return posts
 
 
@@ -100,10 +102,10 @@ async def source_watchlist_user_posts(
     try:
         for entry in targets:
             result = await api.user_posts(username=entry["identifier"])
-            posts.extend(p for p in result.posts if _within_24h(p.date))
+            posts.extend(p for p in result.posts if _within_days(p.date, 1))
     except Exception as exc:
         logger.warning("source_watchlist_user_posts failed: %s", exc)
-        return []
+        raise
     return posts
 
 
@@ -118,10 +120,10 @@ async def source_watchlist_user_notes(
             result = await api.user_activity(
                 username=entry["identifier"], activity_type="note"
             )
-            notes.extend(n for n in result.items if _within_24h(n.date))
+            notes.extend(n for n in result.items if _within_days(n.date, 1))
     except Exception as exc:
         logger.warning("source_watchlist_user_notes failed: %s", exc)
-        return []
+        raise
     return notes
 
 
@@ -142,7 +144,7 @@ async def source_category_feed(
                     notes.append(item)
     except Exception as exc:
         logger.warning("source_category_feed failed: %s", exc)
-        return [], []
+        raise
     return posts, notes
 
 
@@ -152,11 +154,11 @@ async def source_keyword_posts(keywords: list[str]) -> list[SubstackPost]:
     targets = keywords[:_MAX_CALLS_PER_SOURCE]
     try:
         for kw in targets:
-            result = await api.search_posts(kw, posted_ago="1d")
+            result = await api.search_posts(kw, posted_ago="24h")
             posts.extend(result.posts)
     except Exception as exc:
         logger.warning("source_keyword_posts failed: %s", exc)
-        return []
+        raise
     return posts
 
 
@@ -167,10 +169,10 @@ async def source_keyword_notes(keywords: list[str]) -> list[SubstackNote]:
     try:
         for kw in targets:
             result = await api.search_notes(kw)
-            notes.extend(n for n in result.notes if _within_24h(n.date))
+            notes.extend(n for n in result.notes if _within_days(n.date, 1))
     except Exception as exc:
         logger.warning("source_keyword_notes failed: %s", exc)
-        return []
+        raise
     return notes
 
 
